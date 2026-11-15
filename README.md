@@ -52,7 +52,7 @@ raco pkg install --auto --update-deps root-lts
 
 2. **Clone and install `root-lts`** (links the local packages, installs any missing Racket dependencies, and compiles the C helper `root-lts/clib/libsoftmax.so`):
    ```bash
-   git clone https://github.com/google-deepmind/root_lts_cm.git
+   git clone https://github.com/google/root_lts_cm.git
    cd root_lts_cm
    make install
    ```

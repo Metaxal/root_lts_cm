@@ -18,7 +18,7 @@ raco pkg install --auto --update-deps root-lts
 -->
 
 ```bash
-git clone https://github.com/google-deepmind/root_lts_cm.git
+git clone https://github.com/google/root_lts_cm.git
 cd root_lts_cm
 make install
 ```
