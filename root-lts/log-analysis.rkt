@@ -16,6 +16,7 @@ limitations under the License.|#
 (require "from-lts-cm/date.rkt"
          (only-in "from-lts-cm/misc.rkt" cons! path-string->string)
          plot
+         racket/exn
          racket/runtime-path
          text-table
          text-table/utils
@@ -386,6 +387,15 @@ limitations under the License.|#
 ;=== Plot utilities ===;
 ;======================;
 
+(define current-log-warning-handler
+  (make-parameter (λ (msg) (displayln msg (current-error-port)))))
+
+(define current-show-plot-errors?
+  (make-parameter #true))
+
+(define (log-analysis-warn! msg)
+  ((current-log-warning-handler) msg))
+
 (define (key->string key)
   (~a (if (procedure? key) (object-name key) key)))
 
@@ -409,7 +419,8 @@ limitations under the License.|#
                                             (key->string x-key) (key->string y-key))
                                     (exn-message e)))
                                  (displayln str (current-error-port))
-                                 (make-object string-snip% str))])
+                                 (and (current-show-plot-errors?)
+                                      (make-object string-snip% str)))])
       (parameterize ([plot-y-transform (if y-log-scale? log-transform (plot-y-transform))]
                      [plot-y-ticks     (if y-log-scale? (log-ticks)   (plot-y-ticks))])
         (plot
@@ -571,7 +582,7 @@ limitations under the License.|#
        (define f (find-log-file fname #:comparison-file comparison-file))
        (cond
          [(not (file-exists? f))
-          (printf "Warning: xp log file not found: ~a\nSkipping.\n" f)
+          (log-analysis-warn! (format "Warning: xp log file not found (skipping): ~a" f))
           fs]
          [else
           (cons (list f label) fs)])])))
@@ -773,55 +784,103 @@ limitations under the License.|#
   (define (get-log-paths)
     (map first (get-log-paths+labels)))
 
-  (define (bt-update-callback bt-or-ed ev)
-    (send pb erase)
-    ;; Collect the strings and the plots
-    (define plot-procs #f)
-    (define out-str
-      (with-output-to-string
-        (λ ()
-          (set! plot-procs
-                (analyze-logs (get-log-paths+labels)
-                              #:plot-key-infos (if (send cb-plots get-value) (get-plot-key-infos) '())
-                              #:test-key-infos (get-test-key-infos)
-                              #:common-info?     (send cb-common-info get-value)
-                              #:individual-info? (send cb-indiv-info  get-value)
-                              #:format-info?     (send cb-format-info get-value)
-                              #:moving-average?  (send cb-ema         get-value)
-                              #:main-x-key (string->symbol (send lb-x-key get-string-selection))
-                              #:x-min (string->number (send tf-xmin get-value))
-                              #:x-max (string->number (send tf-xmax get-value))
-                              )))))
-
-    (define placer (make-snip-placer pb))
-
-    (for ([pl-proc (in-list plot-procs)])
-      (define pl (pl-proc))
-      (define bt-png (new my-button-snip% [label "Save PNG…"]
-                      [callback (λ (sn ev)
-                                  (define f (put-file* #:message "Save plot as PNG"
-                                                       #:parent fr
-                                                       #:extension "png"
-                                                       #:filter-name "PNG image"))
-                                  (when f (pl-proc #:out-file f)))]))
-      (define bt-pdf (new my-button-snip% [label "Save PDF…"]
-                      [callback (λ (sn ev)
-                                  (define f (put-file* #:message "Save plot as PDF"
-                                                       #:parent fr
-                                                       #:extension "pdf"
-                                                       #:filter-name "PDF document"))
-                                  (when f (pl-proc #:out-file f)))]))
-      (insert-snip placer bt-png 'below-flushed #:dy 20)
-      (insert-snip placer bt-pdf 'right #:dx 5)
-      (insert-snip placer pl 'below-flushed #:dy 5))
-
+  (define (make-colored-text-snip content color-name)
     (define txt (new text%))
-    (define txt-ed (new editor-snip% [editor txt]))
+    (define snip (new editor-snip% [editor txt]))
     (send txt set-keymap txt-keymap)
     (send txt change-style (make-object style-delta% 'change-family 'modern))
     (send txt change-style (make-object style-delta% 'change-size 8))
-    (send txt insert out-str)
-    (insert-snip placer txt-ed 'below-flushed))
+    (define fg-delta (make-object style-delta%))
+    (send fg-delta set-delta-foreground color-name)
+    (send txt change-style fg-delta)
+    (send txt insert content)
+    snip)
+
+  (define (bt-update-callback bt-or-ed ev)
+    (send pb erase)
+    (define placer (make-snip-placer pb))
+    (define warnings '())
+    (define (record-warning! msg)
+      (displayln msg (current-error-port))
+      (set! warnings (cons msg warnings)))
+
+    (with-handlers
+      ([exn:fail?
+        (λ (e)
+          (define err-str (exn->string e))
+          (display err-str (current-error-port))
+          (when (and (send cb-warnings get-value) (pair? warnings))
+            (insert-snip placer
+                         (make-colored-text-snip
+                          (string-join (reverse warnings) "\n" #:after-last "\n")
+                          "chocolate")
+                         'below-flushed))
+          (when (send cb-errors get-value)
+            (insert-snip placer
+                         (make-colored-text-snip (string-append "Error during Update:\n" err-str)
+                                                 "firebrick")
+                         'below-flushed #:dy 10)))])
+      ;; Collect the strings and the plots
+      (define plot-procs #f)
+      (define out-str
+        (parameterize ([current-log-warning-handler record-warning!])
+          (with-output-to-string
+            (λ ()
+              (set! plot-procs
+                    (analyze-logs (get-log-paths+labels)
+                                  #:plot-key-infos (if (send cb-plots get-value) (get-plot-key-infos) '())
+                                  #:test-key-infos (get-test-key-infos)
+                                  #:common-info?     (send cb-common-info get-value)
+                                  #:individual-info? (send cb-indiv-info  get-value)
+                                  #:format-info?     (send cb-format-info get-value)
+                                  #:moving-average?  (send cb-ema         get-value)
+                                  #:main-x-key (string->symbol (send lb-x-key get-string-selection))
+                                  #:x-min (string->number (send tf-xmin get-value))
+                                  #:x-max (string->number (send tf-xmax get-value))))))))
+
+      (when (and (send cb-warnings get-value) (pair? warnings))
+        (insert-snip placer
+                     (make-colored-text-snip
+                      (string-join (reverse warnings) "\n" #:after-last "\n")
+                      "chocolate")
+                     'below-flushed))
+
+      (parameterize ([current-show-plot-errors? (send cb-errors get-value)])
+        (for ([pl-proc (in-list plot-procs)])
+          (define pl (pl-proc))
+          (cond
+            [(not pl) (void)]
+            [(is-a? pl string-snip%)
+             (insert-snip placer
+                          (make-colored-text-snip (send pl get-text 0 (send pl get-count))
+                                                  "firebrick")
+                          'below-flushed #:dy 10)]
+            [else
+             (define bt-png (new my-button-snip% [label "Save PNG…"]
+                              [callback (λ (sn ev)
+                                          (define f (put-file* #:message "Save plot as PNG"
+                                                               #:parent fr
+                                                               #:extension "png"
+                                                               #:filter-name "PNG image"))
+                                          (when f (pl-proc #:out-file f)))]))
+             (define bt-pdf (new my-button-snip% [label "Save PDF…"]
+                              [callback (λ (sn ev)
+                                          (define f (put-file* #:message "Save plot as PDF"
+                                                               #:parent fr
+                                                               #:extension "pdf"
+                                                               #:filter-name "PDF document"))
+                                          (when f (pl-proc #:out-file f)))]))
+             (insert-snip placer bt-png 'below-flushed #:dy 20)
+             (insert-snip placer bt-pdf 'right #:dx 5)
+             (insert-snip placer pl 'below-flushed #:dy 5)])))
+
+      (define txt (new text%))
+      (define txt-ed (new editor-snip% [editor txt]))
+      (send txt set-keymap txt-keymap)
+      (send txt change-style (make-object style-delta% 'change-family 'modern))
+      (send txt change-style (make-object style-delta% 'change-size 8))
+      (send txt insert out-str)
+      (insert-snip placer txt-ed 'below-flushed)))
 
   (define (bt-add-log-callback bt ev)
     (define log-paths (get-log-paths))
@@ -899,6 +958,8 @@ limitations under the License.|#
   (define cb-format-info (new check-box% [parent bt-panel] [label "Format info"]     [value #true]))
   (define cb-plots       (new check-box% [parent bt-panel] [label "Plots"]           [value #true]))
   (define cb-ema         (new check-box% [parent bt-panel] [label "1/√t smoothing"]  [value #true]))
+  (define cb-warnings    (new check-box% [parent bt-panel] [label "Show warnings"]   [value #true]))
+  (define cb-errors      (new check-box% [parent bt-panel] [label "Show errors"]     [value #true]))
   (define lb-x-key (new choice%
                         [parent bt-panel]
                         [label "x key"]
@@ -1122,11 +1183,11 @@ limitations under the License.|#
        (map cons names (map dlist-test-dlist dls)))
      (define infos
        (for/list ([dl (in-list dls)]
-                  [name (in-list names)]
-                  [f (in-list files)])
-         (list* (cons 'log-name name)
-                (cons 'file f)
-                (dlist-info dl))))
+                  [f  (in-list files)])
+         (define inf (dlist-info dl))
+         (unless inf
+           (log-analysis-warn! (format "Warning: missing (state . init) info in ~a" f)))
+         (cons (cons 'file f) (or inf '()))))
 
      (define-values (common differ)
        (if (empty? (rest infos))
@@ -1141,11 +1202,15 @@ limitations under the License.|#
      (when individual-info?
        (displayln "Log-specific infos:")
        (if format-info?
-           (for ([d differ])
-             (displayln (text-block:frame (dict-ref d 'log-name)))
-             (print-simple-table (for/list ([(k v) (in-dict d)]) (list k v))
-                                 #:->string (list ~a ~v)))
-           (for-each pretty-print differ)))
+           (for ([d    (in-list differ)]
+                 [name (in-list names)])
+             (displayln (text-block:frame name))
+             (unless (empty? d)
+               (print-simple-table (for/list ([(k v) (in-dict d)]) (list k v))
+                                   #:->string (list ~a ~v))))
+           (for ([d    (in-list differ)]
+                 [name (in-list names)])
+             (pretty-print (cons (cons 'log-name name) d)))))
 
      ;; It would be nice to use the color of the plots for quick ref
      (displayln "\nTest results:")
@@ -1190,6 +1255,73 @@ limitations under the License.|#
                  (plot-key train-dls #:x-key 'pb-idx-end #:y-key %batch-solved-now))
                 '()))
            '()))]))
+
+(module+ test
+  (require rackunit)
+
+  ;; Duplicate inferred/explicit labels across all logs must not crash `analyze-logs`
+  ;; (previously `'log-name` was stripped into `common` by `split-common-keys`).
+  (let ([f1 (make-temporary-file "rkttmp~a.rktd")]
+        [f2 (make-temporary-file "rkttmp~a.rktd")])
+    (dynamic-wind
+      void
+      (λ ()
+        (for ([f (in-list (list f1 f2))]
+              [seed (in-list '(101 102))])
+          (with-output-to-file f #:exists 'replace
+            (λ ()
+              (writeln `((state . init) (info . ((seed . ,seed) (domain . "stp")))))
+              (writeln `((state . train) (optim-iter . 1) (n-pb-batch . 10) (n-solved-now . 8))))))
+        (for ([fmt? (in-list '(#true #false))])
+          (define out
+            (with-output-to-string
+              (λ ()
+                (analyze-logs (list (list (path->string f1) "same-label")
+                                    (list (path->string f2) "same-label"))
+                              #:format-info? fmt?
+                              #:plot-key-infos '()
+                              #:test-key-infos '()))))
+          (check-true (string-contains? out "same-label"))))
+      (λ ()
+        (when (file-exists? f1) (delete-file f1))
+        (when (file-exists? f2) (delete-file f2)))))
+
+  ;; Missing files route through `current-log-warning-handler` instead of stdout,
+  ;; and empty logs missing `(state . init)` emit a warning instead of crashing.
+  (let ([f-empty (make-temporary-file "rkttmp~a.rktd")])
+    (dynamic-wind
+      void
+      (λ ()
+        (define warnings '())
+        (define stdout-str
+          (parameterize ([current-log-warning-handler
+                          (λ (msg) (set! warnings (cons msg warnings)))])
+            (with-output-to-string
+              (λ ()
+                (define parsed
+                  (string->log-path+labels
+                   (format "/nonexistent/log-does-not-exist.rktd\n~a # empty-log\n"
+                           (path->string f-empty))))
+                (check-equal? (length parsed) 1)
+                (analyze-logs parsed
+                              #:plot-key-infos '()
+                              #:test-key-infos '())))))
+        (check-false (string-contains? stdout-str "Warning:"))
+        (check-equal? (length warnings) 2))
+      (λ ()
+        (when (file-exists? f-empty) (delete-file f-empty)))))
+
+  ;; `current-show-plot-errors?` controls whether failed plots return a `string-snip%` or `#f`.
+  (let ([bad-plot (plot-key (list (cons "run1" (list '((optim-iter . 1)))))
+                            #:x-key 'optim-iter
+                            #:y-key (λ (d) (dict-ref d 'missing-key)))])
+    (define err-port (open-output-string))
+    (parameterize ([current-error-port err-port]
+                   [current-show-plot-errors? #true])
+      (check-true (is-a? (bad-plot) string-snip%)))
+    (parameterize ([current-error-port err-port]
+                   [current-show-plot-errors? #false])
+      (check-false (bad-plot)))))
 
 ;=============;
 ;=== Mains ===;
