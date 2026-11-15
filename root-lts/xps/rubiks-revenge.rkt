@@ -24,7 +24,6 @@ limitations under the License.|#
 (provide (all-defined-out))
 
 (*expansions-power* 0.5)
-(*visits-slack-factor* 2.)
 (*max-visits* 20000)
 (*max-visits-test* 300000) ; to avoid OOM on bad runs
 (*bootstrap-iterations* 8)
