@@ -24,7 +24,7 @@ limitations under the License.|#
 (provide (all-from-out assert2)
          (all-defined-out))
 
-(module+ test (require rackunit))
+(module+ test (require rackunit racket/math))
 
 ;; Suppresses any output on the output port (but not on the error port).
 (define-syntax-rule (silent body ...)
@@ -86,16 +86,54 @@ limitations under the License.|#
 ;=== Text table ===;
 ;==================;
 
+;; Computes summary statistics per named list.
+;; Columns (after `Name`): `(Total Avg Max Min Count Med Q90)`.
+;; `Med` and `Q90` are appended after `Count` (positions 6 and 7) for backward compatibility
+;; with existing `.rktd` log readers that index `Total..Count` at positions 1..5.
 (define (list-stats-table #:? [header? #t] . name.l-s)
   (define (list->stats l)
     (define n (length l))
     (define ∑ (apply + l))
-    (if (= n 0)
-        (list ∑ +nan.0 +nan.0 +nan.0 n)
-        (list ∑ (/ ∑ n 1.) (apply max l) (apply min l) n)))
+    (cond
+      [(= n 0)
+       (list ∑ +nan.0 +nan.0 +nan.0 n +nan.0 +nan.0)]
+      [else
+       (define vec (list->vector (sort l <)))
+       (define avg (/ ∑ n 1.))
+       (define mn  (vector-ref vec 0))
+       (define mx  (vector-ref vec (- n 1)))
+       (define mid (quotient n 2))
+       (define med
+         (if (odd? n)
+             (vector-ref vec mid)
+             (let ([s (+ (vector-ref vec (- mid 1)) (vector-ref vec mid))])
+               (if (and (exact-integer? s) (even? s))
+                   (quotient s 2)
+                   (/ s 2.0)))))
+       (define q90-idx (min (- n 1) (max 0 (- (inexact->exact (ceiling (* 0.9 n))) 1))))
+       (define q90 (vector-ref vec q90-idx))
+       (list ∑ avg mx mn n med q90)]))
   (define tab (map (λ (name+l) (cons (car name+l) (list->stats (cdr name+l))))
                    name.l-s))
   (if header?
-      (cons '(Name Total Avg Max Min Count)
+      (cons '(Name Total Avg Max Min Count Med Q90)
             tab)
       tab))
+
+(module+ test
+  (let ([tab (list-stats-table (cons "empty" '())
+                               (cons "even-odd-sum" '(9 8))
+                               (cons "even-even-sum" '(10 8))
+                               (cons "ten" '(10 1 2 3 4 5 6 7 8 9)))])
+    (check-equal? (car tab) '(Name Total Avg Max Min Count Med Q90))
+    (define empty-row (cdr (assoc "empty" (cdr tab))))
+    (check-equal? (car empty-row) 0)
+    (check-equal? (list-ref empty-row 4) 0)
+    (check-true (nan? (list-ref empty-row 5)))
+    (check-true (nan? (list-ref empty-row 6)))
+    (check-equal? (cdr (assoc "even-odd-sum" (cdr tab)))
+                  '(17 8.5 9 8 2 8.5 9))
+    (check-equal? (cdr (assoc "even-even-sum" (cdr tab)))
+                  '(18 9.0 10 8 2 9 10))
+    (check-equal? (cdr (assoc "ten" (cdr tab)))
+                  '(55 5.5 10 1 10 5.5 9))))

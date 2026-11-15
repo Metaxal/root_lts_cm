@@ -156,11 +156,12 @@ limitations under the License.|#
     (log-results! results #:n-total n-total #:long? long?))
   (displayln "Results:")
   (printf "Solved this round: ~a\n\n" (format-ratio n-solved-now n-pb-batch))
+  (define num-fmt (~r* #:precision '(= 2)))
   (print-table
    #:col-sep? '(#t #f)
    #:row-sep? '(#t #f)
    #:framed? #f
-   #:->string (list (~r* #:precision '(= 2)) '... ~a)
+   #:->string (list ~a num-fmt num-fmt num-fmt num-fmt ~a num-fmt num-fmt)
    #:align '(left right ...)
    table))
 
@@ -190,9 +191,8 @@ limitations under the License.|#
      (when total-seconds
        (printf "\nTime since start: ~a\n" (seconds->time-string total-seconds)))]
     [else
-     (define-values (n-solved n-pb-batch _table)
+     (define-values (n-solved n-pb-batch table)
        (log-results! results #:n-total n-total #:long? #false))
-     (define solved* (filter result-solved? results))
      ;; Format numbers with decimal-point alignment: `Avg` (and half-integer `Med`) show `.d`,
      ;; while exact integers pad with `"  "` so ones digits align directly above/below `.d`.
      (define (fmt-dec1 x)
@@ -201,29 +201,21 @@ limitations under the License.|#
        (if (integer? x)
            (string-append (~a (inexact->exact x)) "  ")
            (~r x #:precision '(= 1))))
-     (define (col-stats key)
+     ;; Rows in `table` have order `(Total Avg Max Min Count Med Q90)`.
+     (define (col-stats row-name)
        (cond
          [(zero? n-solved)
           (values "-  " "-  " "-  " "-  ")]
          [else
-          (define vec (list->vector (sort (map (key-ref key) solved*) <)))
-          (define avg (/ (for/sum ([x (in-vector vec)]) x) (exact->inexact n-solved)))
-          (define mid (quotient n-solved 2))
-          (define med
-            (if (odd? n-solved)
-                (vector-ref vec mid)
-                (/ (+ (vector-ref vec (- mid 1)) (vector-ref vec mid)) 2)))
-          (define q90-idx (min (- n-solved 1) (max 0 (- (inexact->exact (ceiling (* 0.9 n-solved))) 1))))
-          (define q90 (vector-ref vec q90-idx))
-          (define mx  (vector-ref vec (- n-solved 1)))
-          (values (fmt-dec1 avg)
-                  (fmt-int-or-half med)
-                  (fmt-int-or-half q90)
-                  (fmt-int-or-half mx))]))
-     (define-values (len-avg len-med len-q90 len-max) (col-stats 'depth))
-     (define-values (exp-avg exp-med exp-q90 exp-max) (col-stats 'expansions))
-     (define-values (vis-avg vis-med vis-q90 vis-max) (col-stats 'visited))
-     (define-values (tms-avg tms-med tms-q90 tms-max) (col-stats 'time-ms))
+          (define row (dict-ref table row-name))
+          (values (fmt-dec1        (second  row))
+                  (fmt-int-or-half (sixth   row))
+                  (fmt-int-or-half (seventh row))
+                  (fmt-int-or-half (third   row)))]))
+     (define-values (len-avg len-med len-q90 len-max) (col-stats "length"))
+     (define-values (exp-avg exp-med exp-q90 exp-max) (col-stats "expansions"))
+     (define-values (vis-avg vis-med vis-q90 vis-max) (col-stats "visits"))
+     (define-values (tms-avg tms-med tms-q90 tms-max) (col-stats "time-ms"))
      (define (pad s) (string-append " " s " "))
      (define tbl-str
        (table->string
@@ -662,6 +654,27 @@ limitations under the License.|#
       (for/list ([r (in-list data-rows)])
         (caar (regexp-match-positions #px"[0-9](?=(\\.[0-9] |   )│)" r))))
     (check-true (apply = ones-cols)))
+
+  ;; Verify log-results! records Med and Q90 at positions 6 and 7 while keeping Total..Count at 1..5
+  (let ()
+    (define-values (ns nb tab)
+      (log-results!
+       '(((status . SOLVED)     (visited . 10)  (expansions . 10)  (depth . 4) (time-ms . 1))
+         ((status . SOLVED)     (visited . 20)  (expansions . 20)  (depth . 5) (time-ms . 2))
+         ((status . SOLVED)     (visited . 100) (expansions . 100) (depth . 9) (time-ms . 8))
+         ((status . STEP-LIMIT) (visited . 500) (expansions . 500) (depth . #f) (time-ms . 50)))
+       #:n-total 4
+       #:long? #f))
+    (check-equal? ns 3)
+    (check-equal? nb 4)
+    (check-equal? (first tab) '(Name Total Avg Max Min Count Med Q90))
+    (define exp-row (dict-ref tab "expansions"))
+    (check-equal? (first   exp-row) 130)
+    (check-equal? (third   exp-row) 100)
+    (check-equal? (fourth  exp-row) 10)
+    (check-equal? (fifth   exp-row) 3)
+    (check-equal? (sixth   exp-row) 20)
+    (check-equal? (seventh exp-row) 100))
 
   ;; Verify git-current-commit-id returns #f silently outside a git repository
   (let ()

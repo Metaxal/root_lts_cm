@@ -48,18 +48,26 @@ limitations under the License.|#
          #:? [register-plot-snip! void])
   (define d<nT> (flvector-length p-act-seq))
   (define n-v (flvector-length vt-seq))
-  (define non-root-vt-seq (if (> n-v 1) (flvector-copy vt-seq 1) vt-seq))
-  (define v-x0 (if (> n-v 1) 1 0))
-  (define sum-v-path (flvector-sum vt-seq))
-  (define avg-v-path (and (> n-v 0) (/ sum-v-path (exact->inexact n-v))))
-  (define n-expanded (and expansions (- expansions 1)))
+  ;; Exclude the root node (depth 0, where v_1 = 1 by definition) from both the curve and all averages:
+  (define v1 (if (> n-v 0) (flvector-ref vt-seq 0) 0.0))
+  (define non-root-vt-seq (if (> n-v 1) (flvector-copy vt-seq 1) (flvector)))
+  (define n-non-root-path (flvector-length non-root-vt-seq))
+  (define sum-non-root-path (flvector-sum non-root-vt-seq))
+  (define avg-v-path
+    (and (> n-non-root-path 0)
+         (/ sum-non-root-path (exact->inexact n-non-root-path))))
+  ;; `expansions` includes the goal leaf; `expansions - 1` is non-terminal expansions (root + non-root),
+  ;; so `expansions - 2` is the count of non-root non-terminal expansions contributing to `v<T - v1`.
+  (define n-non-root-all (and expansions (- expansions 2)))
+  (define sum-non-root-all (and v<T (> n-v 0) (max 0.0 (- v<T v1))))
   (define avg-v-all
-    (and v<T n-expanded (> n-expanded 0)
-         (/ v<T (exact->inexact n-expanded))))
-  (define n-outside (and n-expanded (- n-expanded n-v)))
+    (and sum-non-root-all n-non-root-all (> n-non-root-all 0)
+         (/ sum-non-root-all (exact->inexact n-non-root-all))))
+  (define n-outside (and n-non-root-all (- n-non-root-all n-non-root-path)))
   (define avg-v-out
-    (and v<T n-outside (> n-outside 0)
-         (/ (- v<T sum-v-path) (exact->inexact n-outside))))
+    (and sum-non-root-all n-outside (> n-outside 0)
+         (/ (max 0.0 (- sum-non-root-all sum-non-root-path))
+            (exact->inexact n-outside))))
   (define plot-width 800)
   (define plot-height 400)
   (define info-snip
@@ -103,24 +111,25 @@ limitations under the License.|#
          (register-plot-snip! p)
          (insert-snip placer p 'below-flushed plot1))
 
-       ;; 3. vt plot (third, non-root pre-robust weight on solution path with average lines)
-       (let ([p (plot
-                 #:width plot-width #:height plot-height
-                 #:y-min 0
-                 #:x-label "depth on solution path"
-                 #:y-label "v_t (k ≥ 1)"
-                 (filter
-                  values
-                  (list (lines (flvector->points non-root-vt-seq #:x0 v-x0)
-                               #:color 1 #:label "v_t")
-                        (and avg-v-path
-                             (hrule avg-v-path #:style 'dot #:color 2 #:label "avg on path"))
-                        (and avg-v-all
-                             (hrule avg-v-all #:style 'dot #:color 3 #:label "avg all"))
-                        (and avg-v-out
-                             (hrule avg-v-out #:style 'dot #:color 4 #:label "avg outside path")))))])
-         (register-plot-snip! p)
-         (insert-snip placer p 'below-flushed))
+       ;; 3. vt plot (third, non-root pre-robust weight on solution path with non-root average lines)
+       (when (> n-non-root-path 0)
+         (let ([p (plot
+                   #:width plot-width #:height plot-height
+                   #:y-min 0
+                   #:x-label "depth on solution path"
+                   #:y-label "v_t (excl. root v_1 = 1)"
+                   (filter
+                    values
+                    (list (lines (flvector->points non-root-vt-seq #:x0 1)
+                                 #:color 1 #:label "v_t")
+                          (and avg-v-path
+                               (hrule avg-v-path #:style 'dot #:color 2 #:label "avg on path"))
+                          (and avg-v-all
+                               (hrule avg-v-all #:style 'dot #:color 3 #:label "avg all"))
+                          (and avg-v-out
+                               (hrule avg-v-out #:style 'dot #:color 4 #:label "avg outside path")))))])
+           (register-plot-snip! p)
+           (insert-snip placer p 'below-flushed)))
 
        ;; 4. log weights plot
        (let ([p (plot

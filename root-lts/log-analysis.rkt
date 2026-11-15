@@ -215,8 +215,10 @@ limitations under the License.|#
           dl))
 
 (define search-results-total first)
-(define search-results-avg second)
-(define search-results-max third)
+(define search-results-avg   second)
+(define search-results-max   third)
+(define (search-results-med row) (if (>= (length row) 6) (sixth row)   +nan.0))
+(define (search-results-q90 row) (if (>= (length row) 7) (seventh row) +nan.0))
 
 ;; Solved + unsolved expansions
 (define (expansions d)
@@ -225,6 +227,12 @@ limitations under the License.|#
 ;; Expansions for solved problems
 (define (expansions* d)
   (search-results-avg (dict-ref (dict-ref d 'search-results) "expansions")))
+
+(define (med-expansions* d)
+  (search-results-med (dict-ref (dict-ref d 'search-results) "expansions")))
+
+(define (q90-expansions* d)
+  (search-results-q90 (dict-ref (dict-ref d 'search-results) "expansions")))
 
 (define (max-expansions* d)
   (search-results-max (dict-ref (dict-ref d 'search-results) "expansions")))
@@ -235,6 +243,12 @@ limitations under the License.|#
 ;; Visits for solved problems
 (define (visits* d)
   (search-results-avg (dict-ref (dict-ref d 'search-results) "visits")))
+
+(define (med-visits* d)
+  (search-results-med (dict-ref (dict-ref d 'search-results) "visits")))
+
+(define (q90-visits* d)
+  (search-results-q90 (dict-ref (dict-ref d 'search-results) "visits")))
 
 (define (max-visits* d)
   (search-results-max (dict-ref (dict-ref d 'search-results) "visits")))
@@ -259,6 +273,12 @@ limitations under the License.|#
 
 (define (solution-length d)
   (search-results-avg (dict-ref (dict-ref d 'search-results) "length")))
+
+(define (solution-length-med d)
+  (search-results-med (dict-ref (dict-ref d 'search-results) "length")))
+
+(define (solution-length-q90 d)
+  (search-results-q90 (dict-ref (dict-ref d 'search-results) "length")))
 
 (define (solution-length-max d)
   (search-results-max (dict-ref (dict-ref d 'search-results) "length")))
@@ -899,11 +919,13 @@ limitations under the License.|#
 ;=== Log Analysis and Plotting ===;
 ;=================================;
 
-#;(Name Total Avg Max Min Count)
+#;(Name Total Avg Max Min Count Med Q90)
 (define search-table-avg   second)
 (define search-table-max   third)
 (define search-table-count fifth)
-(define search-table-unknown-row (cons "???" (make-list 5 +nan.0)))
+(define (search-table-med row) (if (>= (length row) 6) (sixth row)   +nan.0))
+(define (search-table-q90 row) (if (>= (length row) 7) (seventh row) +nan.0))
+(define search-table-unknown-row (cons "???" (make-list 7 +nan.0)))
 
 ;; label is used in plots and tables
 ;; `extract` extracts the value from either the current dict (train state) or the dict
@@ -925,45 +947,44 @@ limitations under the License.|#
     (key-info/kw #:label "seconds"   #:extract 'seconds        #:default? #true)
     (key-info/kw #:label "bootstrap" #:extract 'bootstrap-iter #:default? #true))
    (for/list ([key '("visits" "expansions" "length" "time-ms" "w1" "v1" "∑v*" "w<T" "v<T" "log-u<T")]
-              [->string/max?
-               (map list
-                    ; if not max:
-                    (list (~r* #:precision '(= 0)) ; visits
-                          (~r* #:precision '(= 0)) ; expansions
-                          (~r* #:precision '(= 2)) ; length
-                          (~r* #:precision '(= 0)) ; time-ms
-                          (~r* #:precision '(= 2)) ; w1
-                          (~r* #:precision '(= 2) #:notation 'exponential) ; v1
-                          (~r* #:precision '(= 2) #:notation 'exponential) ; ∑v*
-                          (~r* #:precision '(= 2)) ; w<T
-                          (~r* #:precision '(= 2) #:notation 'exponential) ; v<T
-                          (~r* #:precision '(= 2)) ; log-u<T
-                          )
-                    ; if max:
-                    (list ~a ; visits
-                          ~a ; expansions
-                          ~a ; length
-                          ~a ; time-ms
-                          (~r* #:precision '(= 2)) ; w1
-                          (~r* #:precision '(= 2) #:notation 'exponential) ; v1
-                          (~r* #:precision '(= 2) #:notation 'exponential) ; ∑v*
-                          (~r* #:precision '(= 2)) ; w<T
-                          (~r* #:precision '(= 2) #:notation 'exponential) ; v<T
-                          (~r* #:precision '(= 2)) ; log-u<T
-                          ))]
+              [avg-fmt
+               (list (~r* #:precision '(= 0)) ; visits
+                     (~r* #:precision '(= 0)) ; expansions
+                     (~r* #:precision '(= 2)) ; length
+                     (~r* #:precision '(= 0)) ; time-ms
+                     (~r* #:precision '(= 2)) ; w1
+                     (~r* #:precision '(= 2) #:notation 'exponential) ; v1
+                     (~r* #:precision '(= 2) #:notation 'exponential) ; ∑v*
+                     (~r* #:precision '(= 2)) ; w<T
+                     (~r* #:precision '(= 2) #:notation 'exponential) ; v<T
+                     (~r* #:precision '(= 2)) ; log-u<T
+                     )]
+              [ord-fmt
+               (list ~a ; visits
+                     ~a ; expansions
+                     ~a ; length
+                     ~a ; time-ms
+                     (~r* #:precision '(= 2)) ; w1
+                     (~r* #:precision '(= 2) #:notation 'exponential) ; v1
+                     (~r* #:precision '(= 2) #:notation 'exponential) ; ∑v*
+                     (~r* #:precision '(= 2)) ; w<T
+                     (~r* #:precision '(= 2) #:notation 'exponential) ; v<T
+                     (~r* #:precision '(= 2)) ; log-u<T
+                     )]
               #:when #t
-              [max? '(#false #true)]
-              [->string ->string/max?])
-     (define label (if max? (string-append "max-" key) key))
+              [stat     '(avg med q90 max)]
+              [prefix   '("" "med-" "q90-" "max-")]
+              [selector (list search-table-avg search-table-med search-table-q90 search-table-max)]
+              [->string (list avg-fmt ord-fmt ord-fmt ord-fmt)])
+     (define label (string-append prefix key))
      (key-info/kw
       #:label label
       #:extract
       (λ (d)
         (define table (dict-ref d 'search-results))
-        ((if max? search-table-max search-table-avg)
-         (dict-ref table key search-table-unknown-row)))
+        (selector (dict-ref table key search-table-unknown-row)))
       #:value->string ->string
-      #:default? (and (not max?)
+      #:default? (and (eq? stat 'avg)
                       (not (member key '("w1" "v1" "∑v*" "w<T" "v<T" "log-u<T"))))))
    (list
     (key-info/kw #:label "count"
@@ -995,14 +1016,20 @@ limitations under the License.|#
   (list
    (key-info/kw #:label "%batch solved now"              #:extract %batch-solved-now #:default? #t)
    (key-info/kw #:label "Solution length (avg)"          #:extract solution-length #:default? #t)
+   (key-info/kw #:label "Solution length (med)"          #:extract solution-length-med #:default? #f)
+   (key-info/kw #:label "Solution length (q90)"          #:extract solution-length-q90 #:default? #f)
    (key-info/kw #:label "Solution length (max)"          #:extract solution-length-max #:default? #f)
    (list
     "Search"
     (key-info/kw #:label "Expansions (avg, solved)"       #:extract expansions* #:default? #t)
+    (key-info/kw #:label "Expansions (med, solved)"       #:extract med-expansions* #:default? #f)
+    (key-info/kw #:label "Expansions (q90, solved)"       #:extract q90-expansions* #:default? #f)
     (key-info/kw #:label "Expansions (sum, solved)"       #:extract sum-expansions* #:default? #f)
     (key-info/kw #:label "Expansions (cumulative, solved)"       #:extract sum-expansions* #:default? #f #:transform list->cumul-list)
     (key-info/kw #:label "Expansions (max, solved)"       #:extract max-expansions* #:default? #f)
     (key-info/kw #:label "Visits (avg, solved)"           #:extract visits* #:default? #f)
+    (key-info/kw #:label "Visits (med, solved)"           #:extract med-visits* #:default? #f)
+    (key-info/kw #:label "Visits (q90, solved)"           #:extract q90-visits* #:default? #f)
     (key-info/kw #:label "Visits (max, solved)"           #:extract max-visits* #:default? #f)
     (key-info/kw #:label "Visits/length (avg, solved)"    #:extract visits*/length #:default? #f)
     (key-info/kw #:label "Visits (avg)"                   #:extract visits #:default? #t)
