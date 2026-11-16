@@ -88,7 +88,7 @@ limitations under the License.|#
                              #:cdb cdb
                              #:policy-ε-mix 0.0
                              #:learn-βw-depth? #t
-                             #:lts-rerooter? #f
+                             #:lts? #f
                              #:wt-robust? #t
                              #:pruning? #f))
 
@@ -113,7 +113,7 @@ limitations under the License.|#
                              #:cdb cdb
                              #:policy-ε-mix 0.0
                              #:learn-βw-depth? #t
-                             #:lts-rerooter? #f
+                             #:lts? #f
                              #:wt-robust? #t
                              #:pruning? #f))
 
@@ -127,11 +127,11 @@ limitations under the License.|#
   (define p-act-seq (dict-ref pass2-res 'p-act-seq))
   (define τ (/ 1.0 (log (domain-n-actions dom))))
   (define α-seq
-    (flvector-normalize!
+    (flvector-softmax!
      (for/flvector #:length (flvector-length vt-seq)
        ([p-act (in-flvector p-act-seq)]
         [vt    (in-flvector vt-seq)])
-       (expt (* vt p-act) (- τ)))))
+       (- (* τ (+ (log vt) (log p-act)))))))
   (define expected-pos-grad
     (for/sum ([vt (in-flvector vt-seq)]
               [α  (in-flvector α-seq)]

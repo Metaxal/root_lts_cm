@@ -55,7 +55,7 @@ limitations under the License.|#
   values
   '("--log"))
 (define-global:boolean *save-cdb?* #true "Save the learnt CDBs? (different from input CDBs). Requires an output directory to be set (see --output-dir or ROOT_LTS_OUTPUT_DIR).")
-(define-global:boolean *lts?* #false "Reduce √LTS to LTS (with d/π cost function). Defaults to slack=1." '("--lts-rerooter"))
+(define-global:boolean *lts?* #false "Run Levin Tree Search (LTS) with d/π cost function and unnormalized trajectory log-loss" '("--lts-rerooter"))
 (define-global:boolean *wt-robust?* #true "Use robust rerooting wt = vt / v≤t")
 (define-global:boolean *pruning?* #true "Use state-equivalence pruning")
 (define-global:boolean *soft-pruning?* #false
@@ -75,7 +75,7 @@ limitations under the License.|#
 (define-global:natural1 *batch-size* 1000 "Number of problems to search before an optimization pass")
 (define-global:natural1 *max-visits* 20000 "Maximum number of node visits during training searches" '("--budget"))
 (define-global:natural1 *max-visits-test* 300000 "Maximum number of node visits during test searches" '("--budget-test"))
-(define-global:real *visits-slack-factor* #f "Search for this factor longer for shorter solutions during training" '("--slack"))
+(define-global:real *visits-slack-factor* 2. "Search for this factor longer for shorter solutions during training" '("--slack"))
 (define-global:real *visits-slack-factor-test* 1. "Search for this factor longer for shorter solutions during testing" '("--slack-test"))
 (define-global *log-file* #false
   "File where to log information"
@@ -84,7 +84,7 @@ limitations under the License.|#
 (define-global:real *rerooter-η0* 1.
   '("Rerooter base learning rate."
     "Will be scaled by 1/n-mutex-sets."
-    "Note: to learn only the policy, setting rerooter-η0=0 is incorrect. Use --lts-rerooter instead.")
+    "Note: to learn only the policy, setting rerooter-η0=0 is incorrect. Use --lts instead.")
   '("--rerooter-eta0" "--wη"))
 (define-global:real *policy-η0* 2.
   '("Policy base learning rate."
@@ -142,11 +142,6 @@ limitations under the License.|#
 ;=== Utils ===;
 ;=============;
 
-(define (get-slack-factor)
-  (cond [(*visits-slack-factor*)]
-        [(*lts?*) 1.]
-        [else 2.]))
-
 ;; Looks up a required test hyperparameter `id` in a log's info dict, raising an error if missing.
 (define (hp-ref hps id)
   (if (dict-has-key? hps id)
@@ -200,7 +195,11 @@ limitations under the License.|#
   (define wt-robust? (hp-ref hps 'wt-robust?))
   (unless (boolean? wt-robust?)
     (error 'extract-test-hps "Expected boolean for 'wt-robust?, got: ~v" wt-robust?))
-  (define lts-rerooter? (hp-ref hps 'lts-rerooter?))
+  ;; Backward compatibility with logs recorded under legacy 'lts-rerooter? key:
+  (define lts?
+    (cond [(dict-has-key? hps 'lts?) (dict-ref hps 'lts?)]
+          [(dict-has-key? hps 'lts-rerooter?) (dict-ref hps 'lts-rerooter?)]
+          [else (error 'hp-ref "Required hyperparameter 'lts? not found in log file info")]))
   (define pruning? (hp-ref hps 'pruning?))
   ;; Backward compatibility with logs created before soft-pruning? was added:
   (define soft-pruning? (if (dict-has-key? hps 'soft-pruning?) (dict-ref hps 'soft-pruning?) #false))
@@ -219,7 +218,7 @@ limitations under the License.|#
         (cons 'policy-ε-mix policy-ε-mix)
         (cons 'βw-depth βw-depth)
         (cons 'wt-robust? wt-robust?)
-        (cons 'lts-rerooter? lts-rerooter?)
+        (cons 'lts? lts?)
         (cons 'pruning? pruning?)
         (cons 'soft-pruning? soft-pruning?)
         (cons 'test-only? test-only?)
@@ -240,7 +239,7 @@ limitations under the License.|#
   (*policy-ε-mix* (dict-ref test-hps 'policy-ε-mix))
   (*βw-depth-init* (dict-ref test-hps 'βw-depth))
   (*wt-robust?* (dict-ref test-hps 'wt-robust?))
-  (*lts?* (dict-ref test-hps 'lts-rerooter?))
+  (*lts?* (dict-ref test-hps 'lts?))
   (*pruning?* (dict-ref test-hps 'pruning?))
   (*soft-pruning?* (dict-ref test-hps 'soft-pruning?))
   (define cdb-file
@@ -284,7 +283,7 @@ limitations under the License.|#
          #:? [wt-robust? (*wt-robust?*)]
          #:? [soft-pruning? (*soft-pruning?*)]
          #:? [pruning? (and (not soft-pruning?) (*pruning?*))]
-         #:? [lts-rerooter? (*lts?*)]
+         #:? [lts? (*lts?*)]
          #:? [rerooter-η0 (*rerooter-η0*)]
          #:? [policy-η0   (*policy-η0*)]
          #:? [adam-β1 (*adam-β1*)]
@@ -297,7 +296,7 @@ limitations under the License.|#
          #:? [max-visits (*max-visits*)]
          #:? [βw-depth-init (*βw-depth-init*)]
          #:? [βw-depth-η0 (*βw-depth-η0*)]
-         #:? [visits-slack-factor (get-slack-factor)]
+         #:? [visits-slack-factor (*visits-slack-factor*)]
          #:? [visits-slack-factor-test (*visits-slack-factor-test*)]
          #:? [max-visits-test (*max-visits-test*)]
          #:? [mini-batch-size (*batch-size*)]
@@ -314,14 +313,14 @@ limitations under the License.|#
   (when (and pruning? soft-pruning?)
     (error 'search-and-learn-server
            "Cannot enable both state-equivalence pruning (pruning?=#t) and soft pruning (soft-pruning?=#t)"))
-  (when (and lts-rerooter? soft-pruning?)
+  (when (and lts? soft-pruning?)
     (error 'search-and-learn-server
            "Cannot combine --lts (no internal rerooting) with --soft-pruning"))
-  (when lts-rerooter?
+  (when lts?
     (when (and cli-rerooter-η0-set? (> rerooter-η0 0.))
       (eprintf "\nWARNING: --rerooter-η0 / --wη is ignored when --lts is enabled.\n\n"))
     (set! rerooter-η0 0.0))
-  (define learn-βw-depth? (and (not lts-rerooter?) (> βw-depth-η0 0.0)))
+  (define learn-βw-depth? (and (not lts?) (> βw-depth-η0 0.0)))
   (define βw-depth βw-depth-init)
 
   ;::::::::::::::::::::;
@@ -384,7 +383,7 @@ limitations under the License.|#
          (for/list ([(k v) (in-dict (globals->assoc globals))])
            (cons k (if (path? v) (path->string v) v)))
          (ids->assoc
-          pruning? soft-pruning? lts-rerooter? wt-robust?
+          pruning? soft-pruning? lts? wt-robust?
           policy-decay rerooter-decay policy-ε-mix rerooter-η0 policy-η0 ε-low mini-batch-size
           adam-β1 adam-β2
           n-workers max-visits max-visits-test expansions-power
@@ -425,7 +424,7 @@ limitations under the License.|#
                        #:visits-slack-factor-test visits-slack-factor-test
                        #:policy-ε-mix policy-ε-mix
                        #:wt-robust? wt-robust?
-                       #:lts-rerooter? lts-rerooter?
+                       #:lts? lts?
                        #:pruning? pruning?
                        #:soft-pruning? soft-pruning?
                        #:save-results (*save-results*)
@@ -473,7 +472,7 @@ limitations under the License.|#
             #:policy-ε-mix policy-ε-mix
             #:learn-βw-depth? learn-βw-depth?
             #:wt-robust? wt-robust?
-            #:lts-rerooter? lts-rerooter?
+            #:lts? lts?
             #:pruning? pruning?
             #:soft-pruning? soft-pruning?
             #:optim-iter optim-iter
@@ -495,7 +494,7 @@ limitations under the License.|#
           #:learn-βw-depth? learn-βw-depth?
           #:βw-depth-optim βw-depth-optim
           #:wt-robust? wt-robust?
-          #:lts-rerooter? lts-rerooter?
+          #:lts? lts?
           #:pruning? pruning?
           #:soft-pruning? soft-pruning?
           #:optim-iter optim-iter
@@ -553,7 +552,7 @@ limitations under the License.|#
      (printf "Number of training problems: ~a\n\n" n-problems)
 
      (define rerooter-optim
-       (and (not lts-rerooter?)
+       (and (not lts?)
             (make-adam-optimizer #:matrix (CDB-rerooter-matrix cdb)
                                  #:η0 rerooter-η0 #:γ1 adam-β1 #:γ2 adam-β2
                                  #:ε-low ε-low #:decay rerooter-decay)))

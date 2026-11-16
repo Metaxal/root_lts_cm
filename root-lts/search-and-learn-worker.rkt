@@ -76,7 +76,7 @@ limitations under the License.|#
                                         #:! policy-ε-mix
                                         #:! learn-βw-depth?
                                         #:! wt-robust?
-                                        #:! lts-rerooter?
+                                        #:! lts?
                                         #:! pruning?
                                         #:? [soft-pruning? #false]
                                         #:! cdb-share
@@ -96,7 +96,7 @@ limitations under the License.|#
   ;; optim-iter used as key will prevent updating after extend-CDB.
   (define rerooter-gradient
     (and collect-gradients?
-         (not lts-rerooter?)
+         (not lts?)
          (update-worker-gradient! rerooter-gradient-ref! (CDB-rerooter-matrix cdb) optim-iter)))
   (define   policy-gradient
     (and collect-gradients?
@@ -121,7 +121,7 @@ limitations under the License.|#
              #:cdb cdb
              #:policy-ε-mix policy-ε-mix
              #:learn-βw-depth? learn-βw-depth?
-             #:lts-rerooter? lts-rerooter?
+             #:lts? lts?
              #:pruning? pruning?
              #:soft-pruning? soft-pruning?
              #:wt-robust? wt-robust?)))
@@ -140,13 +140,13 @@ limitations under the License.|#
                     #:! visits-slack-factor
                     #:! policy-ε-mix
                     #:! wt-robust?
-                    #:! lts-rerooter?
+                    #:! lts?
                     #:! pruning?
                     #:? [soft-pruning? #false]
                     #:! cdb-share
                     #:? result-collect)
   (define cdb (update-cdb! cdb-share))
-  (define wrap (if lts-rerooter? lts-rerooter-wrapper values))
+  (define wrap (if lts? lts-rerooter-wrapper values))
   (define cdb-predictor
     (CDB-predictor
      #:collect-contexts domain-collect-contexts
@@ -203,7 +203,7 @@ limitations under the License.|#
                                     #:policy-ε-mix 0.0
                                     #:learn-βw-depth? #false
                                     #:wt-robust? #true
-                                    #:lts-rerooter? #false
+                                    #:lts? #false
                                     #:pruning? #true
                                     #:cdb-share (CDB->share cdb)
                                     #:optim-iter 1

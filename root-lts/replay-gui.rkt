@@ -333,7 +333,7 @@ limitations under the License.|#
 
   (define test-hps (extract-test-hps hps))
   (define-assoc (domain-file collect-contexts-id max-visits-test
-                             policy-ε-mix wt-robust? lts-rerooter?
+                             policy-ε-mix wt-robust? lts?
                              βw-depth
                              visits-slack-factor-test
                              pruning? soft-pruning?)
@@ -344,7 +344,7 @@ limitations under the License.|#
   (define the-domain              (dynamic-require-domain domain-file))
   (define domain-collect-contexts (dynamic-require (resolve-domain-file domain-file) collect-contexts-id))
 
-  (define wrap (if lts-rerooter? lts-rerooter-wrapper values))
+  (define wrap (if lts? lts-rerooter-wrapper values))
   (define predictor
     (CDB-predictor
      #:collect-contexts domain-collect-contexts
@@ -695,7 +695,7 @@ limitations under the License.|#
                'policy-ε-mix (*policy-ε-mix*)
                'wt-robust? (*wt-robust?*)
                'βw-depth (*βw-depth-init*)
-               'lts-rerooter? (*lts?*)
+               'lts? (*lts?*)
                'pruning? (*pruning?*)
                'soft-pruning? (*soft-pruning?*)
                'cli-βw-depth-set? cli-βw-depth-set?))
@@ -740,7 +740,7 @@ limitations under the License.|#
                       (policy-ε-mix . 0.002)
                       (wt-robust? . #t)
                       (βw-depth . 0.123)
-                      (lts-rerooter? . #f)
+                      (lts? . #f)
                       (pruning? . #t)
                       (soft-pruning? . #f)
                       (test-only? . #f)
@@ -752,6 +752,7 @@ limitations under the License.|#
     (check-equal? (dict-ref test-hps 'max-visits-test) 500)
     (check-equal? (dict-ref test-hps 'visits-slack-factor-test) 2.0)
     (check-equal? (dict-ref test-hps 'βw-depth) 0.123)
+    (check-equal? (dict-ref test-hps 'lts?) #f)
     (check-equal? (dict-ref test-hps 'test-only?) #f)
     (with-globals ([*max-visits-test* 10000]
                    [*visits-slack-factor-test* 1.0]
@@ -761,12 +762,14 @@ limitations under the License.|#
       (check-equal? (*visits-slack-factor-test*) 2.0)
       (check-equal? (*βw-depth-init*) 0.123))
 
-    ;; Backward compatibility: logs recorded before soft-pruning? or βw-depth rename
+    ;; Backward compatibility: logs recorded before soft-pruning?, βw-depth, or lts? renames
     (define legacy-hps
-      (dict-set (dict-remove (dict-remove sample-hps 'soft-pruning?) 'βw-depth)
-                'wt-gamma 0.456))
+      (dict-set* (dict-remove (dict-remove (dict-remove sample-hps 'soft-pruning?) 'βw-depth) 'lts?)
+                 'wt-gamma 0.456
+                 'lts-rerooter? #t))
     (check-equal? (dict-ref (extract-test-hps legacy-hps) 'soft-pruning?) #f)
-    (check-equal? (dict-ref (extract-test-hps legacy-hps) 'βw-depth) 0.456))
+    (check-equal? (dict-ref (extract-test-hps legacy-hps) 'βw-depth) 0.456)
+    (check-equal? (dict-ref (extract-test-hps legacy-hps) 'lts?) #t))
 
   ;; Missing domain-file should raise error
   (check-exn exn:fail? (λ () (extract-test-hps '())))

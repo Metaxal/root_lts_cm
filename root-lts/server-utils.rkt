@@ -331,7 +331,7 @@ limitations under the License.|#
                                      #:! policy-ε-mix
                                      #:! learn-βw-depth?
                                      #:! wt-robust?
-                                     #:! lts-rerooter?
+                                     #:! lts?
                                      #:! pruning?
                                      #:! soft-pruning?
                                      #:! optim-iter
@@ -353,7 +353,7 @@ limitations under the License.|#
                                        #:policy-ε-mix policy-ε-mix
                                        #:learn-βw-depth? learn-βw-depth?
                                        #:wt-robust? wt-robust?
-                                       #:lts-rerooter? lts-rerooter?
+                                       #:lts? lts?
                                        #:pruning? pruning?
                                        #:soft-pruning? soft-pruning?
                                        #:cdb-share (CDB->share cdb)
@@ -417,7 +417,7 @@ limitations under the License.|#
                                          #:! learn-βw-depth?
                                          #:! βw-depth-optim
                                          #:! wt-robust?
-                                         #:! lts-rerooter?
+                                         #:! lts?
                                          #:! pruning?
                                          #:! soft-pruning?
                                          #:! optim-iter
@@ -453,7 +453,7 @@ limitations under the License.|#
                                          #:policy-ε-mix policy-ε-mix
                                          #:learn-βw-depth? learn-βw-depth?
                                          #:wt-robust? wt-robust?
-                                         #:lts-rerooter? lts-rerooter?
+                                         #:lts? lts?
                                          #:pruning? pruning?
                                          #:soft-pruning? soft-pruning?
                                          #:cdb-share (CDB->share cdb)
@@ -485,7 +485,7 @@ limitations under the License.|#
 
     ;; Aggregate source gradients and update parameters with Adam
     (define rerooter-src-names
-      (if lts-rerooter?
+      (if lts?
           '()
           (remove-duplicates (map (key-ref 'rerooter-gradient-name) sorted-results))))
     (define policy-src-names (remove-duplicates (map (key-ref 'policy-gradient-name) sorted-results)))
@@ -499,7 +499,7 @@ limitations under the License.|#
         #:policy-gradient-names policy-src-names
         #:sched sched
         #:optim-iter optim-iter)
-       (when (and learn-βw-depth? (not lts-rerooter?))
+       (when (and learn-βw-depth? (not lts?))
          (unless βw-depth-optim
            (error 'collect-gradients-and-optimize!
                   "learn-βw-depth? is #true, but βw-depth-optim is #false"))
@@ -525,7 +525,7 @@ limitations under the License.|#
                            #:! visits-slack-factor-test
                            #:! policy-ε-mix
                            #:! wt-robust?
-                           #:! lts-rerooter?
+                           #:! lts?
                            #:! pruning?
                            #:! soft-pruning?
                            #:? [save-results #f]
@@ -551,7 +551,7 @@ limitations under the License.|#
                                #:visits-slack-factor visits-slack-factor-test
                                #:policy-ε-mix policy-ε-mix
                                #:wt-robust? wt-robust?
-                               #:lts-rerooter? lts-rerooter?
+                               #:lts? lts?
                                #:pruning? pruning?
                                #:soft-pruning? soft-pruning?
                                #:result-collect

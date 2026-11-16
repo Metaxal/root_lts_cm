@@ -139,5 +139,20 @@ limitations under the License.|#
 
 (define (flvector-normalize! flv)
   (define s (fl+ (flvector-sum flv)))
+  (assert (and (rational? s) (fl> s 0.0)) flv s)
   (flvector-foldmap! flv #:init 0.0 #:op (λ (acc x) (fl/ x s))))
+
+;; Numerically stable in-place softmax over a non-empty flvector.
+(define (flvector-softmax! flv)
+  (define m (flvector-max flv))
+  (assert (rational? m) flv m)
+  (flvector-foldmap! flv #:init 0.0 #:op (λ (_acc x) (flexp (fl- x m))))
+  (flvector-normalize! flv))
+
+;; Numerically stable softmax returning a newly allocated flvector.
+(define (softmax flv)
+  (define len (flvector-length flv))
+  (define out (make-flvector len))
+  (flvector-copy! out 0 flv)
+  (flvector-softmax! out))
 

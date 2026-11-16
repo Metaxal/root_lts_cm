@@ -94,4 +94,17 @@ limitations under the License.|#
     (check-within (flvector-normalize! v)
                   (flvector (/ 1. 16.) (/ 1. 16.) (/ 2. 16.) (/ 4. 16.) (/ 8. 16.))
                   ε
-                  "not normalized")))
+                  "not normalized"))
+
+  ;; Numerically stable softmax & flvector-softmax!
+  (let ([orig (flvector 1000.0 (+ 1000.0 (log 3.0)) -inf.0)])
+    (define p (softmax orig))
+    ;; `softmax` must not mutate `orig`
+    (check-equal? (flvector-ref orig 0) 1000.0)
+    (check-within p (flvector 0.25 0.75 0.0) 1e-12))
+  (let ([v (flvector -1000.0 (- -1000.0 (log 3.0)))])
+    (check-within (flvector-softmax! v) (flvector 0.75 0.25) 1e-12))
+  (check-exn exn:fail? (λ () (softmax (flvector))))
+  (check-exn exn:fail? (λ () (softmax (flvector -inf.0 -inf.0))))
+  (check-exn exn:fail? (λ () (softmax (flvector 1.0 +nan.0))))
+  (check-exn exn:fail? (λ () (softmax (flvector 1.0 +inf.0)))))

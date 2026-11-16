@@ -27,7 +27,7 @@ limitations under the License.|#
          "domain.rkt"
          "root-lts.rkt"
          "cdb.rkt"
-         "softmax-ffi.rkt"
+         (only-in "softmax-ffi.rkt" add_to_rows)
          "flonum.rkt"
          "misc.rkt"
          define2)
@@ -162,6 +162,10 @@ limitations under the License.|#
 ;=== Search and collect new contexts or collect gradients ===;
 ;============================================================;
 
+(define (box+! &b delta)
+  (set-box! &b (+ (unbox &b) delta)))
+
+;; √LTS: Gradient collection in the whole search tree: LSE_{t<T} ln u_t
 ;; The callback receives log-ut (the unclipped rerooter log-potential directly from the CDB predictor).
 ;; The p-acts are also prior to a potential wrapper.
 ;;
@@ -179,9 +183,7 @@ limitations under the License.|#
   (define grad-ptr (and rerooter-gradient (shm-ptr rerooter-gradient)))
   (define grad-len (if rerooter-gradient (shm-flvector-length rerooter-gradient) 0))
   (define dom-key-proc (and soft-pruning? (domain-get-visited-key dom)))
-  (when (and soft-pruning? (not dom-key-proc))
-    (error 'ctx-callback/negative-examples
-           "soft-pruning?=#t requires domain-get-visited-key on ~v" dom))
+  (assert (if soft-pruning? dom-key-proc #t))
   (define obs-counts (and soft-pruning? (make-hash)))
   (define-ctx-callback (ctx-callback #:ctxs _ctxs
                                      #:rows rows
@@ -193,38 +195,30 @@ limitations under the License.|#
     ;; For L_- = ln ∑_{j < T} u_j^eff where log-u1 = 0 at root (d = 0) and
     ;; eff-log-uj = sum-βj - lnBtrain - βw-depth ln(d_j) (- ln(q_j) under soft-pruning?) for d_j >= 1:
     ;; ∂L_-/∂(log-uj) = u_j^eff / U_<T^eff = exp(eff-log-uj - solution-log-u<T) for d_j >= 1, and 0 at d = 0.
-    (define qt
-      (and soft-pruning?
-           (let ([okey (dom-key-proc domain-state)])
-             (unless okey
-               (error 'ctx-callback/negative-examples
-                      "domain get-visited-key returned #f with soft-pruning?=#t"))
-             (define q (+ 1 (hash-ref obs-counts okey 0)))
-             (hash-set! obs-counts okey q)
-             q)))
+    (define log-qt
+      (cond [soft-pruning?
+             (define okey (dom-key-proc domain-state))
+             (assert okey)
+             (hash-update! obs-counts okey add1 0)
+             (fllog (fx->fl (hash-ref obs-counts okey)))]
+            [else 0.]))
     (define depth (node-depth nd))
-    (define eff-log-ut
-      (if (or (fx= depth 0) (not qt) (= qt 1))
-          log-ut
-          (fl- log-ut (fllog (fx->fl qt)))))
+    (define eff-log-ut (fl- log-ut log-qt))
     (define δ1
       (if (fx= depth 0)
           0.0
           (fl* problem-weight (flexp (fl- eff-log-ut solution-log-u<T)))))
-    (when (and βw-depth-grad-box (fx> depth 0))
-      (set-box! βw-depth-grad-box
-                (fl- (unbox βw-depth-grad-box)
-                     (fl* δ1 (fllog (fx->fl depth))))))
+    (when (and βw-depth-grad-box (> depth 0))
+      (box+! βw-depth-grad-box (fl- (fl* δ1 (fllog (fx->fl depth))))))
     (when (> n-selected-rows 0)
       (assert grad-ptr)
       (define rc (add_to_rows grad-ptr grad-len (flvector->cpointer rows) n-selected-rows δ1))
-      (unless (= rc 0)
-        (error 'ctx-callback/negative-examples
-               "add_to_rows failed with code ~a (grad-len: ~a, n-selected-rows: ~a)"
-               rc grad-len n-selected-rows))))
+      (assert (= rc 0) rc grad-len n-selected-rows)))
 
   ctx-callback)
 
+;; √LTS: Positive-example policy + rerooter gradient along the solution path:
+;;   LSEα_{nt ≺ nT} -ln(vt πt)
 ;; To be used with root-lts-replay so that only the solution path is visited.
 (define (ctx-callback/positive-examples #:! cdb
                                         #:! problem-idx
@@ -235,42 +229,27 @@ limitations under the License.|#
                                         #:! grad-factor
                                         #:! p-act-seq
                                         #:! vt-seq
-                                        #:! raw-vt-seq
-                                        #:! lts-rerooter?)
-  (define d* (fxvector-length act-seq)) ; if ∞, no gradient will be gathered anyway
-  (unless lts-rerooter?
-    (assert (and p-act-seq  (= d* (flvector-length p-act-seq))))
-    (assert (and vt-seq     (= d* (flvector-length vt-seq))))
-    (assert (and raw-vt-seq (= d* (flvector-length raw-vt-seq)))))
+                                        #:! raw-vt-seq)
+  (define d* (fxvector-length act-seq))
+  (assert (and p-act-seq  (= d* (flvector-length p-act-seq))))
+  (assert (and vt-seq     (= d* (flvector-length vt-seq))))
+  (assert (and raw-vt-seq (= d* (flvector-length raw-vt-seq))))
   (define policy-n-cols (CDB-policy-n-cols cdb))
   (define-fast-shm-flvector+= rerooter-grad+= rerooter-gradient)
   (define-fast-shm-flvector+=   policy-grad+=   policy-gradient)
 
-  ;; Step weights α_d along the solution trajectory:
-  ;; - Under --lts (lts-rerooter? = #t): uniform length-normalized weights α_d = 1 / d*,
-  ;;   yielding problem-weighted length-normalized cross-entropy on the solution trajectory.
-  ;; - Under √LTS (lts-rerooter? = #f): all-ancestors LSE softmax with τ = 1 / ln(A),
-  ;;   z_d = -τ * ln(vt_d * p-act_d), α_d = softmax(z)_d.
+  ;; Step weights α_d along the solution trajectory via all-ancestors LSE softmax
+  ;; with τ = 1 / ln(A): z_d = -τ * ln(vt_d * p-act_d), α_d = softmax(z)_d.
   (define α-seq
     (and (> d* 0)
-         (if lts-rerooter?
-             (make-flvector d* (fl/ 1.0 (fx->fl d*)))
-             (let ([τ (fl/ 1.0 (fllog (fx->fl policy-n-cols)))])
-               (define z-seq
-                 (for/flvector #:length d* ([p-act (in-flvector p-act-seq)]
-                                            [vt    (in-flvector vt-seq)]
-                                            [d     (in-naturals)])
-                   (define z (fl* τ (fl- (fl- 0.0 (fllog vt)) (fllog p-act))))
-                   (unless (rational? z)
-                     (error 'ctx-callback/positive-examples
-                            "Non-finite positive LSE logit z=~a on problem-idx=~v at step d=~a/~a (act=~a) | vt=~a, p-act=~a, τ=~a"
-                            z problem-idx d d* (fxvector-ref act-seq d)
-                            vt p-act τ))
-                   z))
-               (define m (flvector-max z-seq))
-               (flvector-normalize!
-                (for/flvector #:length d* ([z (in-flvector z-seq)])
-                  (flexp (fl- z m))))))))
+         (let ([τ (fl/ 1.0 (fllog (fx->fl policy-n-cols)))])
+           (flvector-softmax!
+            (for/flvector #:length d* ([p-act (in-flvector p-act-seq)]
+                                       [vt    (in-flvector vt-seq)]
+                                       [d     (in-naturals)])
+              (define z (fl- (fl* τ (fl+ (fllog vt) (fllog p-act)))))
+              (assert (rational? z) z problem-idx d d* (fxvector-ref act-seq d) vt p-act τ)
+              z)))))
 
   (define-ctx-callback (ctx-callback #:ctxs _ctxs ; all contexts for the node nd
                                      #:rows rows ; only known context rows
@@ -285,36 +264,65 @@ limitations under the License.|#
     ;; Under soft-pruning?, vt = raw-vt / qt, so ∂(-ln vt)/∂(log-ut) = ∂(-ln raw-vt)/∂(log-ut) = -(1 - raw-vt)
     ;; (and 0 at root d = 0), weighted by α_d:
     (define δ1
-      (if (or lts-rerooter? (fx= depth 0))
-          0.0
-          (let ([raw-vt (flvector-ref raw-vt-seq depth)])
-            (fl* (fl- step-weight)
-                 grad-factor
-                 (fl- 1.0 raw-vt)))))
+      (cond [(fx= depth 0) 0.0]
+            [else
+             (define raw-vt (flvector-ref raw-vt-seq depth))
+             (fl* (fl- step-weight)
+                  grad-factor
+                  (fl- 1.0 raw-vt))]))
 
     (define πfactor (fl* step-weight grad-factor))
     (define -πfactor (fl- πfactor))
-    (when (and βw-depth-grad-box (not lts-rerooter?) (fx> depth 0))
-      (set-box! βw-depth-grad-box
-                (fl- (unbox βw-depth-grad-box)
-                     (fl* δ1 (fllog (fx->fl depth))))))
+    (when (and βw-depth-grad-box (> depth 0))
+      (box+! βw-depth-grad-box (fl- (fl* δ1 (fllog (fx->fl depth))))))
     ;; Update the gradients along the solution path
     (unless (CDB-empty? cdb) ; same for policy
       (for ([row (in-flvector rows 0 n-selected-rows)]) ; only for the contexts known during the search
         (define r (fl->fx row))
-        ;; Rerooter (skipped under --lts)
-        (unless lts-rerooter?
-          (rerooter-grad+= r δ1))
+        ;; Rerooter
+        (rerooter-grad+= r δ1)
         ;; Policy, log-loss (aka cross-entropy)
-        (begin
-          (define act* (fxvector-ref act-seq depth))
-          (define π-idx (* r policy-n-cols))
-          (for ([p-act (in-flvector p-acts)]
-                [idx (in-naturals π-idx)])
-            ;; The gradient for context models is very simple:
-            (policy-grad+= idx (fl* πfactor p-act)))
-          ;; Correction for the gradient of selected action (sum of gradients over actions is 0):
-          (policy-grad+= (fx+ π-idx act*) -πfactor)))))
+        (define act* (fxvector-ref act-seq depth))
+        (define π-idx (* r policy-n-cols))
+        (for ([p-act (in-flvector p-acts)]
+              [idx (in-naturals π-idx)])
+          ;; The gradient for context models is very simple:
+          (policy-grad+= idx (fl* πfactor p-act)))
+        ;; Correction for the gradient of selected action (sum of gradients over actions is 0):
+        (policy-grad+= (fx+ π-idx act*) -πfactor))))
+
+  ctx-callback)
+
+;; LTS gradient collection.
+;; Policy cross-entropy gradient for LTS along the solution path (unnormalized by length):
+;; L_LTS = grad-factor * ∑_{d=0}^{d*-1} (-ln π(act*_d | s_d)).
+;; To be used with root-lts-replay so that only the solution path is visited.
+(define (ctx-callback/LTS #:! cdb
+                          #:! policy-gradient
+                          #:! act-seq
+                          #:! grad-factor)
+  (define policy-n-cols (CDB-policy-n-cols cdb))
+  (define-fast-shm-flvector+= policy-grad+= policy-gradient)
+  (define -grad-factor (fl- grad-factor))
+
+  (define-ctx-callback (ctx-callback #:ctxs _ctxs ; all contexts for the node nd
+                                     #:rows rows ; only known context rows
+                                     #:n-selected-rows n-selected-rows ; number of known rows
+                                     #:domain-state _domain-state
+                                     #:nd nd
+                                     #:p-acts p-acts
+                                     #:log-ut _log-ut-replay)
+    (unless (CDB-empty? cdb)
+      (define depth (node-depth nd))
+      (define act* (fxvector-ref act-seq depth))
+      (for ([row (in-flvector rows 0 n-selected-rows)]) ; only for the contexts known during the search
+        (define r (fl->fx row))
+        (define π-idx (* r policy-n-cols))
+        (for ([p-act (in-flvector p-acts)]
+              [idx (in-naturals π-idx)])
+          (policy-grad+= idx (fl* grad-factor p-act)))
+        ;; Correction for the gradient of selected action (sum of gradients over actions is 0):
+        (policy-grad+= (fx+ π-idx act*) -grad-factor))))
 
   ctx-callback)
 
@@ -379,7 +387,7 @@ limitations under the License.|#
                                  #:! prev-act-seq
                                  #:! prev-solution-iter
                                  #:! prev-solution-log-u<T
-                                 #:! rerooter-gradient ; shm-flvector (or #f when lts-rerooter? or mini-pass 0)
+                                 #:! rerooter-gradient ; shm-flvector (or #f when lts? or mini-pass 0)
                                  #:! policy-gradient ; shm-flvector (or #f on mini-pass 0)
                                  #:! max-visits
                                  #:! visits-slack-factor
@@ -387,7 +395,7 @@ limitations under the License.|#
                                  #:! cdb
                                  #:! policy-ε-mix
                                  #:! learn-βw-depth?
-                                 #:! lts-rerooter?
+                                 #:! lts?
                                  #:! wt-robust?
                                  #:? [soft-pruning? #false]
                                  #:? [pruning? (not soft-pruning?)])
@@ -400,19 +408,16 @@ limitations under the License.|#
   ;; which could be too costly in time.
 
   (define collect-gradients? (or rerooter-gradient policy-gradient))
-  (define βw-depth-grad-box (and collect-gradients? (not lts-rerooter?) learn-βw-depth? (box 0.0)))
+  (define βw-depth-grad-box (and collect-gradients? (not lts?) learn-βw-depth? (box 0.0)))
 
   (when collect-gradients?
     (assert prev-act-seq)
     (assert problem-weight)
     (assert (= (CDB-policy-n-params cdb) (shm-flvector-length policy-gradient)))
-    (unless lts-rerooter?
+    (unless lts?
       (assert (= (CDB-rerooter-n-params cdb) (shm-flvector-length rerooter-gradient)))
       (when (> (fxvector-length prev-act-seq) 0)
-        (unless (and prev-solution-log-u<T (rational? prev-solution-log-u<T))
-          (error 'search+update-gradient!
-                 "Invalid prev-solution-log-u<T for log-u<T normalization: ~a"
-                 prev-solution-log-u<T)))))
+        (assert (and prev-solution-log-u<T (rational? prev-solution-log-u<T))))))
 
   ;;; Search with the current known contexts, and accumulate negative-example-gradients at all steps.
   ;;; New contexts found during the search are not used.
@@ -427,14 +432,14 @@ limitations under the License.|#
        #:cdb cdb
        #:policy-ε-mix policy-ε-mix
        #:ctx-callback ctx-callback))
-    (if lts-rerooter?
+    (if lts?
         (lts-rerooter-wrapper cdb-get-p-acts+log-ut)
         cdb-get-p-acts+log-ut))
 
-  ;; Under --lts (lts-rerooter? = #t), Mini-pass 1 has no negative-example rerooter loss and uses
-  ;; uniform 1/d* step weights, so we skip the tree re-search and directly replay prev-act-seq.
+  ;; Under --lts (lts? = #t), Mini-pass 1 has no negative-example rerooter loss and only needs
+  ;; the trajectory actions, so we skip the tree re-search and directly replay prev-act-seq.
   (define result
-    (if (and collect-gradients? lts-rerooter?)
+    (if (and collect-gradients? lts?)
         (list (cons 'status 'SOLVED)
               (cons 'act-seq prev-act-seq)
               (cons 'solution-iter prev-solution-iter))
@@ -474,8 +479,26 @@ limitations under the License.|#
   ;; Replay solution path to collect contexts
   (define more-result
     (cond
-      [collect-gradients? ; second mini-pass, collect positive-example gradients by replay.
+      [collect-gradients? ; second mini-pass, collect trajectory gradients by replay.
        (assert act-seq)
+       (define pos-callback
+         (if lts?
+             (ctx-callback/LTS
+              #:cdb cdb
+              #:policy-gradient policy-gradient
+              #:act-seq act-seq
+              #:grad-factor problem-weight)
+             (ctx-callback/positive-examples
+              #:cdb cdb
+              #:problem-idx problem-idx
+              #:rerooter-gradient rerooter-gradient
+              #:policy-gradient policy-gradient
+              #:βw-depth-grad-box βw-depth-grad-box
+              #:act-seq act-seq
+              #:p-act-seq p-act-seq
+              #:vt-seq vt-seq
+              #:raw-vt-seq raw-vt-seq
+              #:grad-factor problem-weight)))
 
        (define replay-result
          (root-lts-replay
@@ -483,18 +506,7 @@ limitations under the License.|#
           #:act-seq act-seq
           #:collect '(act-seq)
           #:get-p-acts+log-ut
-          (make-get-p-acts+log-ut #:ctx-callback (ctx-callback/positive-examples
-                                                  #:cdb cdb
-                                                  #:problem-idx problem-idx
-                                                  #:rerooter-gradient rerooter-gradient
-                                                  #:policy-gradient policy-gradient
-                                                  #:βw-depth-grad-box βw-depth-grad-box
-                                                  #:act-seq act-seq
-                                                  #:p-act-seq p-act-seq
-                                                  #:vt-seq vt-seq
-                                                  #:raw-vt-seq raw-vt-seq
-                                                  #:lts-rerooter? lts-rerooter?
-                                                  #:grad-factor problem-weight))))
+          (make-get-p-acts+log-ut #:ctx-callback pos-callback)))
 
        (assert (result-solved? replay-result))
        (assert (equal? (dict-ref replay-result 'act-seq) act-seq))

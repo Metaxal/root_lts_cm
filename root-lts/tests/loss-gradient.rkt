@@ -57,14 +57,12 @@ limitations under the License.|#
     (matrix-set! πmat r 2 0.3))
   cdb)
 
-;; Compute exact positive loss L_+ on a fixed trajectory act-seq
-(define (compute-L+ cdb act-seq
-                    #:lts-rerooter? lts-rerooter?)
-  (define predictor0
+;; Compute exact √LTS positive loss L_+ on a fixed trajectory act-seq
+(define (compute-L+ cdb act-seq)
+  (define predictor
     (CDB-predictor #:collect-contexts collect-contexts
                    #:cdb cdb
                    #:policy-ε-mix 0.0))
-  (define predictor (if lts-rerooter? (lts-rerooter-wrapper predictor0) predictor0))
   (define res
     (root-lts test-dom '()
               #:max-visits 100
@@ -76,16 +74,30 @@ limitations under the License.|#
                                              #:get-p-acts+log-ut predictor)))
   (define vt-seq (dict-ref res 'vt-seq))
   (define p-act-seq (dict-ref res 'p-act-seq))
-  (define d* (flvector-length p-act-seq))
-  (if lts-rerooter?
-      ;; Length-normalized cross-entropy on the solution trajectory: (1 / d*) ∑ (-ln π_d)
-      (for/sum ([p (in-flvector p-act-seq)])
-        (* (/ 1.0 d*) (- (log p))))
-      (let ([τ (/ 1.0 (log 3.0))])
-        (* (/ 1.0 τ)
-           (log (for/sum ([vt (in-flvector vt-seq)]
-                          [p  (in-flvector p-act-seq)])
-                  (expt (* vt p) (- τ))))))))
+  (define τ (/ 1.0 (log 3.0)))
+  (* (/ 1.0 τ)
+     (log (for/sum ([vt (in-flvector vt-seq)]
+                    [p  (in-flvector p-act-seq)])
+            (expt (* vt p) (- τ))))))
+
+;; Compute exact LTS trajectory loss (unnormalized by length): ∑_{d=0}^{d*-1} (-ln π_d)
+(define (compute-L-LTS cdb act-seq)
+  (define predictor
+    (lts-rerooter-wrapper
+     (CDB-predictor #:collect-contexts collect-contexts
+                    #:cdb cdb
+                    #:policy-ε-mix 0.0)))
+  (define res
+    (root-lts test-dom '()
+              #:max-visits 100
+              #:pruning? #f
+              #:wt-robust? #t
+              #:result-collect #t
+              #:get-p-acts+log-ut
+              (wrap-get-p-acts+log-ut/replay #:act-seq act-seq
+                                             #:get-p-acts+log-ut predictor)))
+  (for/sum ([p (in-flvector (dict-ref res 'p-act-seq))])
+    (- (log p))))
 
 ;; Compute exact negative loss L_- = log-u<T over a fixed set of expanded nodes
 (define (compute-L- cdb expanded-states+depths)
@@ -135,8 +147,7 @@ limitations under the License.|#
      #:grad-factor 1.0
      #:p-act-seq (dict-ref res0 'p-act-seq)
      #:vt-seq (dict-ref res0 'vt-seq)
-     #:raw-vt-seq (dict-ref res0 'raw-vt-seq)
-     #:lts-rerooter? #f))
+     #:raw-vt-seq (dict-ref res0 'raw-vt-seq)))
   (void
    (root-lts-replay test-dom '()
                     #:act-seq act-seq
@@ -152,9 +163,9 @@ limitations under the License.|#
   (for ([r (in-range 4)])
     (define orig (shm-flvector-ref wvec r))
     (matrix-set! wmat r 0 (+ orig eps))
-    (define L+hi (compute-L+ cdb act-seq #:lts-rerooter? #f))
+    (define L+hi (compute-L+ cdb act-seq))
     (matrix-set! wmat r 0 (- orig eps))
-    (define L+lo (compute-L+ cdb act-seq #:lts-rerooter? #f))
+    (define L+lo (compute-L+ cdb act-seq))
     (matrix-set! wmat r 0 orig)
     (define fd-grad (/ (- L+hi L+lo) (* 2.0 eps)))
     (check-= (shm-flvector-ref w-grad r) fd-grad 1e-8
@@ -168,9 +179,9 @@ limitations under the License.|#
     (define idx (+ (* r 3) a))
     (define orig (shm-flvector-ref πvec idx))
     (matrix-set! πmat r a (+ orig eps))
-    (define L+hi (compute-L+ cdb act-seq #:lts-rerooter? #f))
+    (define L+hi (compute-L+ cdb act-seq))
     (matrix-set! πmat r a (- orig eps))
-    (define L+lo (compute-L+ cdb act-seq #:lts-rerooter? #f))
+    (define L+lo (compute-L+ cdb act-seq))
     (matrix-set! πmat r a orig)
     (define fd-grad (/ (- L+hi L+lo) (* 2.0 eps)))
     (check-= (shm-flvector-ref π-grad idx) fd-grad 1e-8
@@ -178,9 +189,9 @@ limitations under the License.|#
 
   ;; Check βw-depth positive gradient against finite difference of L_+
   (set-CDB-βw-depth! cdb (+ βw-depth0 eps))
-  (define L+bd-hi (compute-L+ cdb act-seq #:lts-rerooter? #f))
+  (define L+bd-hi (compute-L+ cdb act-seq))
   (set-CDB-βw-depth! cdb (- βw-depth0 eps))
-  (define L+bd-lo (compute-L+ cdb act-seq #:lts-rerooter? #f))
+  (define L+bd-lo (compute-L+ cdb act-seq))
   (set-CDB-βw-depth! cdb βw-depth0)
   (define fd-bd-grad (/ (- L+bd-hi L+bd-lo) (* 2.0 eps)))
   (check-= (unbox bd-box) fd-bd-grad 1e-8 "L+ βw-depth grad")
@@ -208,7 +219,7 @@ limitations under the License.|#
                              #:cdb cdb
                              #:policy-ε-mix 0.0
                              #:learn-βw-depth? #t
-                             #:lts-rerooter? #f
+                             #:lts? #f
                              #:wt-robust? #t
                              #:pruning? #f))
   (define act-seq (dict-ref pass1-res 'act-seq))
@@ -256,7 +267,7 @@ limitations under the License.|#
                              #:cdb cdb
                              #:policy-ε-mix 0.0
                              #:learn-βw-depth? #t
-                             #:lts-rerooter? #f
+                             #:lts? #f
                              #:wt-robust? #t
                              #:pruning? #f))
   (define bd-grad (dict-ref pass2-res 'βw-depth-grad))
@@ -265,7 +276,7 @@ limitations under the License.|#
     (define prev-bd (CDB-βw-depth cdb-arg))
     (set-CDB-βw-depth! cdb-arg bd-arg)
     (define res
-      (+ (compute-L+ cdb-arg act-seq #:lts-rerooter? #f)
+      (+ (compute-L+ cdb-arg act-seq)
          (compute-L- cdb-arg expanded-states+depths)))
     (set-CDB-βw-depth! cdb-arg prev-bd)
     res)
@@ -292,7 +303,7 @@ limitations under the License.|#
   (close-shm-flvector π-grad)
   (close-CDB cdb))
 
-;; 3. Verify --lts (lts-rerooter? = #t) exact problem-weighted length-normalized cross-entropy
+;; 3. Verify --lts (lts? = #t, ctx-callback/LTS) exact problem-weighted unnormalized cross-entropy
 (let ()
   (define cdb (make-test-cdb βw-depth0))
   (define pb-weight 1.75)
@@ -311,7 +322,7 @@ limitations under the License.|#
                              #:cdb cdb
                              #:policy-ε-mix 0.0
                              #:learn-βw-depth? #t
-                             #:lts-rerooter? #t
+                             #:lts? #t
                              #:wt-robust? #t
                              #:pruning? #f))
   (check-true (result-solved? pass1-res))
@@ -334,7 +345,7 @@ limitations under the License.|#
                              #:cdb cdb
                              #:policy-ε-mix 0.0
                              #:learn-βw-depth? #t
-                             #:lts-rerooter? #t
+                             #:lts? #t
                              #:wt-robust? #t
                              #:pruning? #f))
   (check-false (dict-ref pass2-res 'βw-depth-grad))
@@ -346,9 +357,9 @@ limitations under the License.|#
     (define idx (+ (* r 3) a))
     (define orig (shm-flvector-ref πvec idx))
     (matrix-set! πmat r a (+ orig eps))
-    (define L-hi (* pb-weight (compute-L+ cdb act-seq #:lts-rerooter? #t)))
+    (define L-hi (* pb-weight (compute-L-LTS cdb act-seq)))
     (matrix-set! πmat r a (- orig eps))
-    (define L-lo (* pb-weight (compute-L+ cdb act-seq #:lts-rerooter? #t)))
+    (define L-lo (* pb-weight (compute-L-LTS cdb act-seq)))
     (matrix-set! πmat r a orig)
     (define fd-grad (/ (- L-hi L-lo) (* 2.0 eps)))
     (check-= (shm-flvector-ref π-grad idx) fd-grad 1e-8
@@ -382,7 +393,7 @@ limitations under the License.|#
                              #:cdb cdb
                              #:policy-ε-mix 0.0
                              #:learn-βw-depth? #t
-                             #:lts-rerooter? #f
+                             #:lts? #f
                              #:wt-robust? #t
                              #:pruning? #f
                              #:soft-pruning? #t))
@@ -480,7 +491,7 @@ limitations under the License.|#
                              #:cdb cdb
                              #:policy-ε-mix 0.0
                              #:learn-βw-depth? #t
-                             #:lts-rerooter? #f
+                             #:lts? #f
                              #:wt-robust? #t
                              #:pruning? #f
                              #:soft-pruning? #t))
