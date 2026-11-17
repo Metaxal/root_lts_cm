@@ -19,6 +19,8 @@ limitations under the License.|#
 (*size* 7)
 (*walk-max* 2000)
 (*n-problems* 400000)
+(*bootstrap-iterations* 3)
+(*test-after-bootstrap-iteration* 3)
 (*max-visits-test* 3000000)
 
 (module+ main
