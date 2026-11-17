@@ -70,6 +70,8 @@ Each of the last 12 elements is a side index with its orientation (1 in 2).
   #:transparent)
 
 (define (bytes->cube bts)
+  (unless (and (bytes? bts) (= (bytes-length bts) n-cubies))
+    (raise-argument-error 'bytes->cube "20-byte string" bts))
   (cube bts))
 
 (define (cubie+orientation->number c o)
@@ -122,6 +124,8 @@ Each of the last 12 elements is a side index with its orientation (1 in 2).
 ;; Returns cub2, which by default is a copy of cub.
 ;; `cub2` MUST NOT be eq? to `cub`.
 (define (do-action cub action #:cube2 [cub2 (cube-copy cub)])
+  (unless (and (exact-integer? action) (<= 0 action (- n-actions 1)))
+    (raise-argument-error 'do-action "integer in [0, 11]" action))
   (define bts-from (cube-bytes cub))
   (define bts-to   (cube-bytes cub2))
 

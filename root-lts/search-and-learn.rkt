@@ -81,6 +81,12 @@ limitations under the License.|#
 ;; must have at least (- end start) elements.
 ;; Called on a worker.
 (define (sum-gradients-segment #:! start #:! end #:! src-names #:! dst-name)
+  (unless (pair? src-names)
+    (error 'sum-gradients-segment "Expected non-empty src-names list, got: ~v" src-names))
+  (assert (and (exact-nonnegative-integer? start)
+               (exact-nonnegative-integer? end)
+               (<= start end))
+          start end)
   (define srcs #f)
   (define dst #f)
   (dynamic-wind
@@ -90,9 +96,15 @@ limitations under the License.|#
              (get-shm-flvector src-name #:read-only? #true)))
      (set! dst (get-shm-flvector dst-name)))
    (λ ()
+     (assert (>= (shm-flvector-length dst) (- end start))
+             (shm-flvector-length dst) start end)
      (define ptrs
        (for/vector ([src (in-vector srcs)])
-         (shm-ptr src)))
+         (assert (>= (shm-flvector-length src) end)
+                 (shm-flvector-length src) end)
+         (define p (shm-ptr src))
+         (assert (or (= end 0) p))
+         p))
      (for ([idx (in-range start end)]
            [idx-dst (in-naturals)])
        (define g

@@ -67,23 +67,35 @@ limitations under the License.|#
 (define make-reverse-fxvector-collector (make-make-array-collector fxvector make-fxvector fxvector? fxvector-set! fxvector-length #true))
 (define make-reverse-flvector-collector (make-make-array-collector flvector make-flvector flvector? flvector-set! flvector-length #true))
 
-;; Collects fixnums directly into an flvector (converting each fixnum via fx->fl)
+;; Collects fixnums in [0, 2^53 - 1] directly into an flvector (converting each fixnum via fx->fl)
 ;; so that integer contexts can be passed to C via flvector->cpointer without FFI marshalling.
+(define max-exact-fl-fixnum 9007199254740991)
+
 (define (make-fx->flvector-collector [vec #f])
   (cond
     [(exact-nonnegative-integer? vec)
      (make-fx->flvector-collector (make-flvector vec))]
     [(flvector? vec)
+     (define len (flvector-length vec))
      (define i 0)
      (case-lambda
        [(v)
+        (unless (and (fixnum? v) (fx<= 0 v max-exact-fl-fixnum) (fx< i len))
+          (error 'make-fx->flvector-collector
+                 "Invalid context ~v at index ~a (expected fixnum in [0, 2^53 - 1] and index < ~a)"
+                 v i len))
         (unsafe-flvector-set! vec i (fx->fl v))
-        (set! i (+ i 1))]
+        (set! i (fx+ i 1))]
        [() vec])]
     [(not vec)
      (define l '())
      (case-lambda
-       [(v) (set! l (cons (fx->fl v) l))]
+       [(v)
+        (unless (and (fixnum? v) (fx<= 0 v max-exact-fl-fixnum))
+          (error 'make-fx->flvector-collector
+                 "Invalid context ~v (expected fixnum in [0, 2^53 - 1])"
+                 v))
+        (set! l (cons (fx->fl v) l))]
        [() (apply flvector (reverse l))])]
     [else
      (error 'make-fx->flvector-collector "unknown type: ~v" vec)]))

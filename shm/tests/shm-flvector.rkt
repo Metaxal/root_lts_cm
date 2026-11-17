@@ -46,6 +46,9 @@ limitations under the License.|#
       (check-exn exn:fail? (λ () (shm-flvector-set! v1 -1 0.)))
       (close-shm-flvector v1)
       (check-not-exn (λ () (close-shm-flvector v1)))
+      (check-exn exn:fail:contract? (λ () (close-shm-flvector #f)))
+      (check-exn exn:fail:contract? (λ () (close-shm-flvector #"/racket-shm-fake")))
+      (check-exn exn:fail:contract? (λ () (close-shm-flvector v2)))
       (check-exn exn:fail? (λ () (shm-flvector-ref v1 2)))))
 
   (test-case "flvector <-> shm-flvector"

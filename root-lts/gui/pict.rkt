@@ -60,14 +60,17 @@ limitations under the License.|#
                       #:cell-height [pheight 20]
                       #:? [chosen-idx #f])
   (define n-cols (length probs))
+  (when chosen-idx
+    (unless (and (exact-integer? chosen-idx) (<= 0 chosen-idx (- n-cols 1)))
+      (raise-argument-error 'probs->picts
+                            (format "(or/c #f (integer-in 0 ~a))" (- n-cols 1))
+                            chosen-idx)))
   (for/list ([p (in-list probs)]
              [i (in-naturals)])
     (define color
-      (cond
-        [(and (exact-integer? chosen-idx) (<= 0 chosen-idx (- n-cols 1)))
-         (if (= i chosen-idx) "green" "red")]
-        [else
-         (if (>= p (/ n-cols)) "green" "red")]))
+      (if chosen-idx
+          (if (= i chosen-idx) "green" "red")
+          (if (>= p (/ n-cols)) "green" "red")))
     (cb-superimpose
      (blank pwidth pheight)
      (colorize (filled-rectangle pwidth (* (max 0. (min 1. (exact->inexact p))) pheight))
@@ -78,6 +81,8 @@ limitations under the License.|#
   (let ([ps '(0.25 0.25 0.25 0.25)])
     (check-equal? (length (probs->picts ps)) 4)
     (check-equal? (length (probs->picts ps #:chosen-idx 1)) 4)
+    (check-exn exn:fail:contract? (λ () (probs->picts ps #:chosen-idx 4)))
+    (check-exn exn:fail:contract? (λ () (probs->picts ps #:chosen-idx -1)))
     (for ([p (probs->picts ps #:chosen-idx 2)])
       (check-pred pict? p)))
   (let ([picts (probs->picts '(0.073 0.925) #:cell-height 20)])

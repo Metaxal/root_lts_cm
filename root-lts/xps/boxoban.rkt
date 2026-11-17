@@ -49,18 +49,23 @@ limitations under the License.|#
     (write-to-file all-pbs cached-file #:exists 'truncate/replace))
   cached-file)
 
+(define train-categories '(3000 3k 50000 50k medium-all))
+(define test-categories '(boxoban boxoban-hard))
+(define all-categories (append train-categories test-categories))
+
 (define ((file-or-category? categories) x)
   (if (path-string? x)
       (file-exists? x)
       (and (memv x categories) #true)))
 
 (define (parse-file-or-category str)
+  (define maybe-num (string->number str))
+  (define maybe-sym (and (not maybe-num) (string->symbol str)))
   (cond
-    [(and (path-string? str) (file-exists? str)) str]
-    [(string->number str)]
-    [else (string->symbol str)]))
+    [(and maybe-num (memv maybe-num all-categories)) maybe-num]
+    [(and maybe-sym (memv maybe-sym all-categories)) maybe-sym]
+    [else str]))
 
-(define train-categories '(3000 3k 50000 50k medium-all))
 (define-global *train* '50k
   "Training set"
   (file-or-category? train-categories)
@@ -78,7 +83,6 @@ limitations under the License.|#
          train
          (error 'get-training-file "unknown or missing training file: ~a" train))]))
 
-(define test-categories '(boxoban boxoban-hard))
 (define-global *test* 'boxoban
   "Test set"
   (file-or-category? test-categories)

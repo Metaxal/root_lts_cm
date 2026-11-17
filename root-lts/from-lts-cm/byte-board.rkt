@@ -39,7 +39,13 @@ limitations under the License.|#
 
 ; 4 is no-action
 (define (action->string act)
-  (case act [(0) "↑"] [(1) "←"] [(2) "↓"] [(3) "→"] [(4) "∗"] [else "?"]))
+  (case act
+    [(0) "↑"]
+    [(1) "←"]
+    [(2) "↓"]
+    [(3) "→"]
+    [(4) "∗"]
+    [else (error 'action->string "Invalid board action: ~v" act)]))
 
 ;; Returns the index in the vector corresponding to (row, col)
 (define-syntax-rule (board-index aboard row col)
@@ -63,11 +69,15 @@ limitations under the License.|#
               (board-index aboard row col)
               val))
 
-;; lst is truncated to the closest board size
+;; Converts a flat row-major list of byte values into a `board` of width `n-cols`.
 (define (list->board lst n-cols)
-  (define n-rows (quotient (length lst) n-cols))
-  (define l2 (take lst (* n-rows n-cols)))
-  (board (apply bytes l2) n-rows n-cols))
+  (unless (exact-positive-integer? n-cols)
+    (raise-argument-error 'list->board "exact-positive-integer?" n-cols))
+  (define len (length lst))
+  (define-values (n-rows rem) (quotient/remainder len n-cols))
+  (unless (zero? rem)
+    (error 'list->board "List length (~a) is not a multiple of n-cols (~a)" len n-cols))
+  (board (apply bytes lst) n-rows n-cols))
 
 ;; Warning: not the converse of `list->board`
 (define (board->list aboard)

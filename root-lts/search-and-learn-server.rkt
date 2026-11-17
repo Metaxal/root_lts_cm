@@ -148,35 +148,14 @@ limitations under the License.|#
       (dict-ref hps id)
       (error 'hp-ref "Required hyperparameter '~a not found in log file info" id)))
 
-(define xp-results-elem (string->path "xp_results"))
-
-(define (xp-results-relocated-candidates p)
-  (let loop ([parts (explode-path p)]
-             [acc '()])
-    (cond
-      [(or (null? parts) (null? (cdr parts))) acc]
-      [(equal? (car parts) xp-results-elem)
-       (loop (cdr parts) (cons (apply build-path base-xp-dir (cdr parts)) acc))]
-      [else
-       (loop (cdr parts) acc)])))
-
-;; Resolves a file path that might have been recorded on a different machine or repository worktree.
+;; Validates an optional file path from a log's info dictionary without rewriting it.
 (define (resolve-log-path path-str)
   (cond
     [(not path-str) #f]
-    [(not (path-string? path-str)) path-str]
-    [(file-exists? path-str) (if (path? path-str) path-str (string->path path-str))]
+    [(path? path-str) path-str]
+    [(path-string? path-str) (string->path path-str)]
     [else
-     (define resolved
-       (for/or ([cand (in-list (append (xp-results-relocated-candidates path-str)
-                                       (root-lts-relocated-candidates path-str)))])
-         (and (file-exists? cand) (simple-form-path cand))))
-     (if resolved
-         (begin
-           (eprintf "WARNING [resolve-log-path]: Path ~a not found; resolved to ~a\n"
-                    path-str resolved)
-           resolved)
-         path-str)]))
+     (raise-argument-error 'resolve-log-path "(or/c #f path-string?)" path-str)]))
 
 ;; Extracts and normalizes all test hyperparameters from a log's info dict.
 (define (extract-test-hps hps)
@@ -255,7 +234,9 @@ limitations under the License.|#
     (cond
       [(>= i len) #f]
       [(member (vector-ref argv i) flag-names)
-       (and (< (+ i 1) len) (vector-ref argv (+ i 1)))]
+       (unless (< (+ i 1) len)
+         (error 'cli-flag-value "Missing value after CLI flag ~a" (vector-ref argv i)))
+       (vector-ref argv (+ i 1))]
       [else (loop (+ i 1))])))
 
 (define (cli-has-flag? flag-names [argv (current-command-line-arguments)])
@@ -365,6 +346,14 @@ limitations under the License.|#
     (current-assoc-logger (assoc-logger/kw #:file log-file))
     (printf "\nFollow progress:\nracket -l- root-lts/log-analysis ~v\n\n"
             (path->string (simple-form-path log-file))))
+
+  (when (and test-file (not (and (path-string? test-file) (file-exists? test-file))))
+    (error 'search-and-learn-server "Test problems file does not exist: ~v" test-file))
+  (when (and test-only? (not test-file))
+    (error 'search-and-learn-server "test-only? is #true, but no test problems file was provided"))
+  (when (and (not test-only?)
+             (not (and (path-string? problems-file) (file-exists? problems-file))))
+    (error 'search-and-learn-server "Training problems file does not exist: ~v" problems-file))
 
   (define test-problems
     (and test-file (apply vector (timev "Load test file" (file->value test-file)))))
@@ -597,6 +586,25 @@ limitations under the License.|#
     (define hps (log-file-info test-from-file))
     (unless hps
       (error 'server-command-line "No info dictionary found in log file: ~a" test-from-file))
+    (unless (cli-has-flag? '("--cdb") argv)
+      (define test-hps (extract-test-hps hps))
+      (define log-cdb
+        (if (dict-ref test-hps 'test-only?)
+            (dict-ref test-hps 'cdb-in)
+            (dict-ref test-hps 'cdb-out)))
+      (unless log-cdb
+        (error 'server-command-line
+               "Log file ~a has no recorded CDB file; pass --cdb <file> explicitly"
+               test-from-file))
+      (unless (file-exists? log-cdb)
+        (error 'server-command-line
+               (string-append
+                "CDB file recorded in ~a does not exist: ~a\n"
+                "Pass --cdb <file> explicitly, or convert foreign log paths with:\n"
+                "  racket -l- root-lts/relocate-log --in-place ~v")
+               test-from-file
+               log-cdb
+               test-from-file)))
     (apply-test-hps-to-globals! hps #:set-test-only? #true))
   (when (and (cli-has-flag? '("--soft-pruning") argv)
              (cli-has-flag? '("--pruning") argv))
@@ -605,6 +613,8 @@ limitations under the License.|#
   (set! cli-rerooter-η0-set? (cli-has-flag? '("--rerooter-η0" "--rerooter-eta0" "--wη") argv))
   (define rst (globals->command-line #:globals root-lts-globals #:argv argv))
   (assert (empty? rst))
+  (when test-from-file
+    (assert (*cdb*)))
   (cond
     [(and (*soft-pruning?*) (not (cli-has-flag? '("--pruning") argv)))
      (*pruning?* #false)]
@@ -623,4 +633,43 @@ limitations under the License.|#
   (with-globals ([*pruning?* #true]
                  [*soft-pruning?* #false])
     (check-exn exn:fail?
-               (λ () (server-command-line #:argv #("--soft-pruning" "--pruning"))))))
+               (λ () (server-command-line #:argv #("--soft-pruning" "--pruning")))))
+  (check-exn exn:fail? (λ () (cli-flag-value '("--log") #("--log"))))
+  (check-false (resolve-log-path #f))
+  (check-exn exn:fail:contract? (λ () (resolve-log-path "")))
+  (check-exn exn:fail:contract? (λ () (resolve-log-path 123)))
+  ;; --log on a log with no CDB or nonexistent CDB must error unless --cdb is passed:
+  (let ([tmp-log (make-temporary-file "server-cmd-test-~a.rktd")]
+        [tmp-cdb (make-temporary-file "server-cmd-test-~a.cdb")])
+    (dynamic-wind
+      void
+      (λ ()
+        (with-output-to-file tmp-log #:exists 'replace
+          (λ ()
+            (writeln `((state . init)
+                       (info . ((domain-file . "domains/stp/main.rkt")
+                                (collect-contexts-id . collect-contexts)
+                                (max-visits . 100)
+                                (max-visits-test . 200)
+                                (visits-slack-factor-test . 1.0)
+                                (policy-ε-mix . 0.001)
+                                (wt-robust? . #t)
+                                (βw-depth . 0.5)
+                                (lts? . #f)
+                                (pruning? . #t)
+                                (soft-pruning? . #f)
+                                (test-only? . #f)
+                                (cdb-in . #f)
+                                (cdb-out . #f)
+                                (test-file . #f)
+                                (problems-file . #f)))))))
+        (with-globals ([*cdb* #f] [*test-from* #f] [*test-only?* #f])
+          (check-exn #rx"no recorded CDB file"
+                     (λ () (server-command-line #:argv (vector "--log" (path->string tmp-log))))))
+        (with-globals ([*cdb* #f] [*test-from* #f] [*test-only?* #f])
+          (server-command-line #:argv (vector "--log" (path->string tmp-log)
+                                              "--cdb" (path->string tmp-cdb)))
+          (check-equal? (*cdb*) (path->string tmp-cdb))))
+      (λ ()
+        (when (file-exists? tmp-log) (delete-file tmp-log))
+        (when (file-exists? tmp-cdb) (delete-file tmp-cdb))))))

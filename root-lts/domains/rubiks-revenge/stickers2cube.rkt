@@ -30,11 +30,19 @@ limitations under the License.|#
 ;;  8  9 10 11
 ;; 12 13 14 15
 (define (stickers->face-boards stickers)
+  (unless (and (list? stickers) (= (length stickers) 96))
+    (error 'stickers->face-boards "Expected a list of 96 stickers (6x16), got ~v"
+           (if (list? stickers) (length stickers) stickers)))
   (for/list ([i 6])
     (list->board (take (drop stickers (* 16 i)) 16) 4)))
 
 ;; Notice: necessarily returns a visually ambigous cube.
 (define (face-boards->cube face-boards)
+  (unless (and (list? face-boards)
+               (= (length face-boards) 6)
+               (for/and ([fb (in-list face-boards)])
+                 (and (board? fb) (= (board-n-rows fb) 4) (= (board-n-cols fb) 4))))
+    (error 'face-boards->cube "Expected 6 face boards of size 4x4, got: ~v" face-boards))
   ;; For each cubie location, collect the colors and the faces,
   ;; then for each location, find the cubie and orientation that matches
   (define vec (make-vector 56 '()))
@@ -52,15 +60,21 @@ limitations under the License.|#
     (for/list ([color-dict (in-vector vec)]
                [loc (in-naturals)])
       ;; Find the cubie and orientation that match
-      (for/or ([(ambiguous-cubie cubie-faces) (in-hash oriented-colors)]
-               #:when (= (length cubie-faces) (length color-dict)) ; equivalent to filtering by corners, edges, centers.
-               [orien (in-range (length cubie-faces))])
-        (and
-         ;; Check we have the correct cubie and orientation
-         (for/and ([(face-name color) (in-dict color-dict)])
-           (= (->color face-name loc ambiguous-cubie orien)
-              color))
-         (cubie+orientation->number ambiguous-cubie orien)))))
+      (define matched
+        (for/or ([(ambiguous-cubie cubie-faces) (in-hash oriented-colors)]
+                 #:when (= (length cubie-faces) (length color-dict)) ; equivalent to filtering by corners, edges, centers.
+                 [orien (in-range (length cubie-faces))])
+          (and
+           ;; Check we have the correct cubie and orientation
+           (for/and ([(face-name color) (in-dict color-dict)])
+             (= (->color face-name loc ambiguous-cubie orien)
+                color))
+           (cubie+orientation->number ambiguous-cubie orien))))
+      (unless matched
+        (error 'face-boards->cube
+               "No valid cubie/orientation matches stickers at location ~a: ~v"
+               loc color-dict))
+      matched))
 
   (bytes->cube (apply bytes c+o-list)))
 

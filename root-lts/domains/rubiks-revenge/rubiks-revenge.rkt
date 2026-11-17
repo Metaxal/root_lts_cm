@@ -182,7 +182,8 @@ Orientations:
 
 ;; NOTICE: Does not copy (this is fine because actions do not mutate)
 (define (bytes->cube bts)
-  (assert (bytes? bts))
+  (unless (and (bytes? bts) (= (bytes-length bts) n-cubies))
+    (raise-argument-error 'bytes->cube "56-byte string" bts))
   (cube bts))
 
 (define (cubie+orientation->number c o)
@@ -232,6 +233,8 @@ Orientations:
 
 ;; Returns a new cube with `action` applied to `cub`.
 (define (do-action cub action)
+  (unless (and (exact-integer? action) (<= 0 action (- n-actions 1)))
+    (raise-argument-error 'do-action "integer in [0, 23]" action))
   (define cub2 (cube-copy cub))
   (define bts-from (cube-bytes cub))
   (define bts-to   (cube-bytes cub2))
@@ -297,7 +300,8 @@ Orientations:
         (case type
           [(color) (->color face pos cubie orien)]
           [(cubie) cubie]
-          [(orientation) orien])))
+          [(orientation) orien]
+          [else (error 'cube->string "Unknown display type: ~v (expected 'color, 'cubie, or 'orientation)" type)])))
     (cube-board->string (list->board l 4)))
 
   (tblock->string
@@ -424,7 +428,12 @@ Orientations:
 
 ;; Given a sequence of actions, returns the list of all 24 rotations applied to this sequence.
 (define (all-rotations acts)
-  (define (xyz->rotation r) (case r [(x) x-rotation] [(y) y-rotation] [(z) z-rotation]))
+  (define (xyz->rotation r)
+    (case r
+      [(x) x-rotation]
+      [(y) y-rotation]
+      [(z) z-rotation]
+      [else (error 'all-rotations "Unknown rotation axis: ~v" r)]))
   (for*/list ([up-face-trans    '(() (x) (x x) (x x x) (y) (y y y))]
               [front-face-trans '(() (z) (z z) (z z z))])
     (define up-front-trans (append up-face-trans front-face-trans))

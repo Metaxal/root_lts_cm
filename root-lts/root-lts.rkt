@@ -37,7 +37,12 @@ limitations under the License.|#
 
 ;; Same as in lts-cm/bfs
 (define (result-solved? result)
-  (eq? 'SOLVED (dict-ref result 'status #f)))
+  (unless (dict? result)
+    (raise-argument-error 'result-solved? "dict?" result))
+  (eq? 'SOLVED (dict-ref result 'status)))
+
+(define valid-result-collect-keys
+  '(act-seq step-seq wt-seq vt-seq raw-vt-seq w<t-seq v<t-seq p-act-seq lg_cost-seq))
 
 ;; Collects values up the ancestor path, from the leaf to the root.
 ;; leaf: node?
@@ -180,14 +185,26 @@ limitations under the License.|#
                   #:? [result-collect #true]
                   #:? [visits-slack-factor 1.])
   (assert (domain? dom))
+  (assert (exact-positive-integer? max-visits) max-visits)
+  (assert (or (not visits-slack-factor)
+              (and (real? visits-slack-factor) (>= visits-slack-factor 1.0)))
+          visits-slack-factor)
+  (unless (or (boolean? result-collect)
+              (and (list? result-collect)
+                   (for/and ([k (in-list result-collect)])
+                     (and (memq k valid-result-collect-keys) #t))))
+    (error 'root-lts
+           "Invalid result-collect ~v; expected #f, #t, or a list of symbols from ~v"
+           result-collect valid-result-collect-keys))
   (unless (boolean? soft-pruning?)
     (error 'root-lts "Expected boolean for soft-pruning?, got: ~v" soft-pruning?))
   (when (and pruning? soft-pruning?)
     (error 'root-lts "Cannot enable both pruning? and soft-pruning?"))
 
-  (define state?     (domain-state? dom))
-  (define transition (domain-transition dom))
-  (define solved?    (domain-solved? dom))
+  (define state?        (domain-state? dom))
+  (define dom-n-actions (domain-n-actions dom))
+  (define transition    (domain-transition dom))
+  (define solved?       (domain-solved? dom))
   (define dom-key-proc (domain-get-visited-key dom))
   (when (and soft-pruning? (not dom-key-proc))
     (error 'root-lts "soft-pruning?=#t requires domain-get-visited-key to be defined on domain ~v" dom))
@@ -358,6 +375,8 @@ limitations under the License.|#
                       q)))
 
              (define-values (p-acts log-ut) (get-p-acts+log-ut state nd))
+             (when dom-n-actions
+               (assert (fx= (flvector-length p-acts) dom-n-actions) p-acts dom-n-actions))
              (assert (not (nan? log-ut)) log-ut p-acts)
              (define raw-vt
                (if at-root?

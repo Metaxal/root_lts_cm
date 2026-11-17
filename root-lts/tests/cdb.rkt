@@ -27,7 +27,7 @@ limitations under the License.|#
 (module+ test
   (require rackunit)
   (parameterize ([current-assoc-logger #f])
-    (define cdb (make-empty-CDB 4 #:βw-depth 0.5))
+    (define cdb (make-empty-CDB 4 #:lnBtrain 9.9 #:βw-depth 0.5))
     (check-equal? 1 (matrix-n-cols (CDB-rerooter-matrix cdb)))
     (check-equal? 4 (matrix-n-cols (CDB-policy-matrix cdb)))
     (check-false (CDB-n-mutex-sets cdb))
@@ -124,11 +124,9 @@ limitations under the License.|#
   ;:: Save & Load ::;
   ;:::::::::::::::::;
   (let ()
-    ;; Default lnBtrain is 9.9 (βw-depth is mandatory, checked at compile time by define2)
-    (define default-cdb (make-empty-CDB 4 #:βw-depth 0.5))
-    (check-equal? (CDB-lnBtrain default-cdb) 9.9)
-    (check-equal? (CDB-βw-depth default-cdb) 0.5)
-    (close-CDB default-cdb)
+    ;; Both lnBtrain and βw-depth must be finite reals
+    (check-exn exn:fail? (λ () (make-empty-CDB 4 #:lnBtrain +nan.0 #:βw-depth 0.5)))
+    (check-exn exn:fail? (λ () (make-empty-CDB 4 #:lnBtrain 9.9 #:βw-depth +inf.0)))
 
     ;; 5-field CDB round-trip
     (define tmp-cdb-file (make-temporary-file "test-cdb-~a.cdb" #f (current-directory)))
@@ -174,7 +172,7 @@ limitations under the License.|#
   ;:: Context Shape Mismatch ::;
   ;:::::::::::::::::::::::::::;
   (let ()
-    (define cdb (make-empty-CDB 4 #:βw-depth 0.5))
+    (define cdb (make-empty-CDB 4 #:lnBtrain 9.9 #:βw-depth 0.5))
     ;; Populate CDB with 3 mutex sets
     (extend-CDB! cdb (vector (vector (fxvector 1) (fxvector 2) (fxvector 3))))
     (check-equal? (CDB-n-mutex-sets cdb) 3)
@@ -183,12 +181,52 @@ limitations under the License.|#
     (define rows (make-flvector 2 0.))
     (check-exn #rx"Context shape mismatch: the CDB has 3 mutex sets, but the current context collector produced 2"
                (λ () (ctxs->rows! cdb (flvector 10.0 20.0) rows)))
+    ;; Test error when rows flvector is shorter than mutex-dicts-len
+    (check-exn #rx"rows flvector length"
+               (λ () (ctxs->rows! cdb (flvector 1.0 2.0 3.0) (make-flvector 2 0.))))
 
     ;; Test error in extend-CDB! when passed worker solutions with 2 mutex sets instead of 3
     (check-exn #rx"Context shape mismatch: the CDB has 3 mutex sets, but worker solutions contain 2"
                (λ () (extend-CDB! cdb (vector (vector (fxvector 10) (fxvector 20))))))
 
-    (close-CDB cdb))
+    ;; Test CDB-predictor catches variable context counts and >= 2^53 / < 0 contexts
+    (define nd0 (make-mock-node #:state 's #:last-action #f #:depth 0))
+    (let ([call-n 0])
+      (define pred-fewer
+        (CDB-predictor #:collect-contexts (λ (_s _nd col!)
+                                            (set! call-n (+ call-n 1))
+                                            (col! 1) (col! 2)
+                                            (when (= call-n 1) (col! 3)))
+                       #:cdb cdb
+                       #:policy-ε-mix 0.001))
+      (pred-fewer 's nd0)
+      (check-exn #rx"emitted 2 contexts, expected 3" (λ () (pred-fewer 's nd0))))
+    (let ([call-n 0])
+      (define pred-more
+        (CDB-predictor #:collect-contexts (λ (_s _nd col!)
+                                            (set! call-n (+ call-n 1))
+                                            (col! 1) (col! 2) (col! 3)
+                                            (when (> call-n 1) (col! 4)))
+                       #:cdb cdb
+                       #:policy-ε-mix 0.001))
+      (pred-more 's nd0)
+      (check-exn #rx"Invalid context" (λ () (pred-more 's nd0))))
+    (check-exn #rx"Invalid context"
+               (λ ()
+                 ((CDB-predictor #:collect-contexts (λ (_s _nd col!) (col! -1) (col! 2) (col! 3))
+                                 #:cdb cdb
+                                 #:policy-ε-mix 0.001)
+                  's nd0)))
+    (check-exn #rx"Invalid context"
+               (λ ()
+                 ((CDB-predictor #:collect-contexts (λ (_s _nd col!) (col! (expt 2 53)) (col! 2) (col! 3))
+                                 #:cdb cdb
+                                 #:policy-ε-mix 0.001)
+                  's nd0)))
+
+    (close-CDB cdb)
+    ;; Using a closed CDB must raise a clean Racket error instead of segfaulting C:
+    (check-exn #rx"closed" (λ () (ctxs->rows! cdb (flvector 1.0 2.0 3.0) (make-flvector 3 0.)))))
 
   ;::::::::::::::::::::::;
   ;:: Telescoping test ::;

@@ -732,7 +732,7 @@ limitations under the License.|#
     (check-exn exn:fail? (λ () (hp-ref hps 'baz))))
 
   ;; Test extract-test-hps & apply-test-hps-to-globals!
-  (let ([sample-hps '((domain-file . "root-lts/domains/stp/stp.rkt")
+  (let ([sample-hps '((domain-file . "domains/stp/stp.rkt")
                       (collect-contexts-id . collect-contexts)
                       (max-visits . 100)
                       (max-visits-test . 500)

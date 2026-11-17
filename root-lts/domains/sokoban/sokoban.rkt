@@ -73,8 +73,8 @@ limitations under the License.|#
 
 (define (normalize-line line n-cols)
   (define m (regexp-match-positions #px"^ *(#.*#) *$|^ *(#) *$" line))
-  (define p (or (second m) (third m)))
-  (unless p (error "cannot normalize line: " line n-cols))
+  (define p (and m (or (second m) (third m))))
+  (unless p (error 'normalize-line "Cannot normalize sokoban line: ~v (n-cols: ~a)" line n-cols))
   (string-append
    (make-string (car p) #\#)
    (substring line (car p) (cdr p))
@@ -84,6 +84,8 @@ limitations under the License.|#
 ;; and normalizes the lines by padding the lhs and rhs with walls.
 (define (string->sokoban str)
   (define l (string-split (string-trim str #px" *\n") "\n"))
+  (when (null? l)
+    (error 'string->sokoban "Empty sokoban level string"))
   (define n-rows (length l))
   (define n-cols (apply max (map string-length l)))
   (define vec
@@ -101,6 +103,11 @@ limitations under the License.|#
          [(#\*) goal+box]
          [(#\+) goal+player]
          [else (error "Unknown character:" c)]))))
+  (define n-players
+    (for/sum ([c (in-bytes vec)])
+      (if (has-player? c) 1 0)))
+  (unless (= n-players 1)
+    (error 'string->sokoban "Expected exactly 1 player in sokoban level, found ~a" n-players))
   (define n-boxes
     (for/sum ([c (in-bytes vec)])
       (if (has-box? c) 1 0)))
@@ -110,6 +117,8 @@ limitations under the License.|#
 
   (define soko (sokoban vec n-rows n-cols 0 0 n-solved n-boxes n-actions))
   (define-values (prow pcol) (find-player soko))
+  (unless (and prow pcol)
+    (error 'string->sokoban "Player position not found in sokoban level"))
   (set-sokoban-player-row! soko prow)
   (set-sokoban-player-col! soko pcol)
   soko)
@@ -128,7 +137,7 @@ limitations under the License.|#
               [(= c goal)        #\.]
               [(= c goal+box)    #\*]
               [(= c goal+player) #\+]
-              [else              #\_]))))
+              [else (error 'sokoban->string "Invalid sokoban cell value: ~v" c)]))))
    "\n"))
 
 (define (find-player soko)

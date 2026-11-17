@@ -39,6 +39,9 @@ limitations under the License.|#
       (check-exn exn:fail? (λ () (shm-fxvector-set! v1 -1 0)))
       (close-shm-fxvector v1)
       (check-not-exn (λ () (close-shm-fxvector v1)))
+      (check-exn exn:fail:contract? (λ () (close-shm-fxvector #f)))
+      (check-exn exn:fail:contract? (λ () (close-shm-fxvector #"/racket-shm-fake")))
+      (check-exn exn:fail:contract? (λ () (close-shm-fxvector v2)))
       (check-exn exn:fail? (λ () (shm-fxvector-ref v1 2)))))
 
   (test-case "conversion and fill"

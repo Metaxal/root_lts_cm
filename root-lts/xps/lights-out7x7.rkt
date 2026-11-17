@@ -25,17 +25,20 @@ limitations under the License.|#
   (server-command-line)
   ; ———————————————————
 
-  ;; Generate the datasets if they don't exist yet
-  (define-values (problems-file test-file)
+  ;; Generate the datasets with independent seeds so `:exists 'skip` on one never shifts the other
+  (define pdir problems-dir)
+  (define problems-file
     (call-with-random-seed
      data-gen-seed
      (λ ()
-       (define pdir problems-dir)
        (define generate
          (domain-generate-random-problems-file the-domain #:dir pdir))
-       (values
-        (generate #:n-problems 100000 #:walk-min 2 #:walk-max 40)
-        (generate-hard-file #:n-problems 1000 #:proba-switch 0.5 #:dir pdir)))))
+       (generate #:n-problems 100000 #:walk-min 2 #:walk-max 40))))
+  (define test-file
+    (call-with-random-seed
+     (+ data-gen-seed 1)
+     (λ ()
+       (generate-hard-file #:n-problems 1000 #:proba-switch 0.5 #:dir pdir))))
 
   (search-and-learn-server
    #:domain-file (build-path domains-dir "lights-out")

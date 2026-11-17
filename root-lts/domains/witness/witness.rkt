@@ -52,10 +52,26 @@ limitations under the License.|#
 (define (spec->witness spec)
   (match spec
     [(list (list n-rows n-cols) (list row0 col0) (list rowg colg) colors)
+     (unless (and (exact-positive-integer? n-rows) (exact-positive-integer? n-cols))
+       (error 'spec->witness "Invalid board dimensions (~v x ~v) in ~v" n-rows n-cols spec))
+     (unless (and (list? colors) (= (length colors) (* n-rows n-cols)))
+       (error 'spec->witness
+              "Expected ~a color cells for ~ax~a board, got ~v"
+              (* n-rows n-cols) n-rows n-cols (and (list? colors) (length colors))))
+     (unless (and (exact-integer? row0) (<= 0 row0 n-rows)
+                  (exact-integer? col0) (<= 0 col0 n-cols)
+                  (exact-integer? rowg) (<= 0 rowg n-rows)
+                  (exact-integer? colg) (<= 0 colg n-cols))
+       (error 'spec->witness
+              "Out-of-bounds start (~v, ~v) or goal (~v, ~v) for ~ax~a board"
+              row0 col0 rowg colg n-rows n-cols))
+     (for ([c (in-list colors)])
+       (unless (and (exact-integer? c) (<= 0 c max-color))
+         (error 'spec->witness "Invalid cell color ~v (expected integer in [0, ~a])" c max-color)))
      (define dots (make-board (+ n-rows 1) (+ n-cols 1) 0))
      (witness (board (list->bytes colors) n-rows n-cols) dots row0 col0 rowg colg)]
     [else
-     (error "no matching case" spec)]))
+     (error 'spec->witness "Invalid witness problem spec: ~v" spec)]))
 
 ;; Also used by pict.rkt to generate a picture.
 (define (witness->string wit)

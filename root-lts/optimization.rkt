@@ -146,14 +146,15 @@ limitations under the License.|#
   (define max-η×update 0.)
 
   (define (do-update! #:! idx #:! old-β #:! update)
+    (assert (rational? update) idx η old-β update)
     (define η×update (fl* η update))
     (define abs-η×update (flabs η×update))
     (++ n-updates)
     (set! sum-η×updates (fl+ sum-η×updates abs-η×update))
     (set! max-η×update (flmax max-η×update abs-η×update))
     (define β-updated (fl- old-β η×update))
+    (assert (rational? β-updated) idx η old-β update β-updated β-low β-high)
     (define β-projected (flproject β-low β-updated β-high))
-    (assert (not (nan? β-projected)) idx η old-β β-low β-high)
     (set! sum-signed-Δβ (fl+ sum-signed-Δβ (fl- β-projected old-β)))
     (unsafe-shm-flvector-set! βmatrix idx β-projected))
 
@@ -181,8 +182,16 @@ limitations under the License.|#
                              #:! policy-gradient-names
                              #:! sched
                              #:! optim-iter)
+  (unless (pair? policy-gradient-names)
+    (error 'optimize-pair-step!
+           "Expected non-empty policy-gradient-names list, got: ~v"
+           policy-gradient-names))
   (define rerooter-opt (optim-pair-rerooter optims))
-  (when (and rerooter-opt (pair? rerooter-gradient-names))
+  (when rerooter-opt
+    (unless (pair? rerooter-gradient-names)
+      (error 'optimize-pair-step!
+             "Expected non-empty rerooter-gradient-names list when rerooter optimizer is active, got: ~v"
+             rerooter-gradient-names))
     (parameterize ([current-optim-name "rerooter"])
       (timev
        "update rerooter"

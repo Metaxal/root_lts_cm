@@ -126,8 +126,10 @@ limitations under the License.|#
               #:prot-flags [prot-flags 'PROT_READ]
               #:offset [offset 0]
               #:flags [flags 'MAP_PRIVATE])
+  (unless (exact-nonnegative-integer? len)
+    (raise-argument-error 'mmap "exact-nonnegative-integer?" len))
   (cond
-    [(<= len 0) #f]
+    [(= len 0) #f]
     [else
      (define ptr (_mmap addr len prot-flags flags fd offset))
      ;; POSIX mmap returns MAP_FAILED ((void*)-1) on failure; #f indicates NULL.
@@ -140,6 +142,8 @@ limitations under the License.|#
                (_fun #:save-errno 'posix _pointer _ssize -> _int)))
 
 (define (munmap ptr len)
+  (unless (exact-nonnegative-integer? len)
+    (raise-argument-error 'munmap "exact-nonnegative-integer?" len))
   (when (> len 0)
     (define result (_munmap ptr len))
     (unless (zero? result) (report-error 'munmap result))))
@@ -315,6 +319,8 @@ limitations under the License.|#
 ;; If `unlink` is not `#f`, then the shared memory space is unlinked on program exit.
 ;;   Make sure no other program is using the shared memory space when it is unlinked!
 (define (make-shared-memory ctype len #:unlink-on-exit? [unlink? #true])
+  (unless (exact-nonnegative-integer? len)
+    (raise-argument-error 'make-shared-memory "exact-nonnegative-integer?" len))
   (define name
     (string->bytes/utf-8
      (if is-mac?
@@ -381,7 +387,13 @@ limitations under the License.|#
      (λ ()
        (define stats (port-file-stat in))
        (set! n-bytes (hash-ref stats 'size))
-       (set! len (quotient n-bytes (ctype-sizeof ctype)))
+       (define elem-size (ctype-sizeof ctype))
+       (define-values (q r) (quotient/remainder n-bytes elem-size))
+       (unless (zero? r)
+         (error 'get-shared-memory
+                "Shared memory ~a byte size (~a) is not a multiple of ctype size (~a)"
+                name n-bytes elem-size))
+       (set! len q)
        (mmap #:file-descriptor fd
              #:length n-bytes
              #:prot-flags (if read-only? 'PROT_READ '(PROT_READ PROT_WRITE))

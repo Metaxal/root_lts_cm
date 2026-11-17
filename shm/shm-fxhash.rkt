@@ -87,16 +87,17 @@ limitations under the License.|#
   (with-fast-code get-code (seed n-bits)
     (λ (k) (get-code k))))
 
+(define max-key (most-positive-fixnum))
+
 ;; ref*: fast fxhash-ref procedure
 (struct shm-fxhash (seed n-bits KVs count ref*)
   #:mutable ; all fields are mutable due to having to extend the table
   #:methods gen:dict
   [(define (dict-count fxh) (shm-fxhash-count fxh))
-   ;; Since values are assumed to be integers, we return #f on failure instead of an exception
-   (define (dict-ref fxh key [fail #f])
+   (define (dict-ref fxh key [fail (λ () (raise-mismatch-error 'shm-fxhash-dict-ref "no value found for key: " key))])
      (assert (fixnum? key))
      (or (shm-fxhash-ref fxh key)
-         (if (and (procedure? fail) (procedure-arity-includes? fail 0 #t)) (fail) fail)))
+         (if (procedure? fail) (fail) fail)))
    (define (dict-set! fxh key val)
      (assert (fixnum? key))
      (assert (fixnum? val))
@@ -170,26 +171,35 @@ limitations under the License.|#
   (define fxh (shm-fxhash seed n-bits KVs 0 #f))
   (set-shm-fxhash-ref*! fxh (make-fxhash-ref fxh))
 
-  ;; Specialized bulk insertion assuming distinct keys in KV-dic:
-  (begin
+  ;; Specialized bulk insertion checking nonnegative fixnum keys, fixnum values, and uniqueness:
+  (with-handlers ([(λ (_) #t)
+                   (λ (e)
+                     (close-shm-fxvector KVs)
+                     (raise e))])
     (with-KVs-wrap-around KVs-wrap (n-bits)
       (with-fast-code get-code (seed n-bits)
-        (let ([= unsafe-fx=]
-              [+ unsafe-fx+]
+        (let ([fx= unsafe-fx=]
+              [fx+ unsafe-fx+]
               [* unsafe-fx*]
               [sfxv-ref unsafe-sfxv-ref]
               [fxand unsafe-fxand]
               [fxrshift unsafe-fxrshift]
               [fxlshift unsafe-fxlshift])
           (for ([(k v) (in-dict KV-dic)])
+            (unless (and (fixnum? k) (<= 0 k max-key))
+              (raise-argument-error 'make-shm-fxhash "nonnegative fixnum?" k))
+            (unless (fixnum? v)
+              (raise-argument-error 'make-shm-fxhash "fixnum?" v))
             (define code (get-code k))
             (let loop ([idx (fxlshift code 1)])
               (define k2 (sfxv-ref KVs idx))
-              (cond [(= k2 -1)
+              (cond [(fx= k2 -1)
                      (sfxv-set! KVs idx k)
-                     (sfxv-set! KVs (+ idx 1) v)]
+                     (sfxv-set! KVs (fx+ idx 1) v)]
+                    [(fx= k2 k)
+                     (error 'make-shm-fxhash "duplicate key in initial dictionary: ~a" k)]
                     [else
-                     (loop (KVs-wrap (+ idx 2)))]))))))
+                     (loop (KVs-wrap (fx+ idx 2)))]))))))
     (set-shm-fxhash-count! fxh n-keys))
 
   fxh)
@@ -205,11 +215,10 @@ limitations under the License.|#
      (set-shm-fxhash-count!  fxh n-keys)
      (set-shm-fxhash-ref*!   fxh ref*)]))
 
-(define max-key (most-positive-fixnum))
-
 ;; If average load > 1/2, double the size, reinsert everything, and create a new seed.
 (define (shm-fxhash-set! fxh k v)
-  (assert (<= 0 k max-key) k max-key v)
+  (assert (and (fixnum? k) (<= 0 k max-key)) k max-key v)
+  (assert (fixnum? v) k v)
   (match-define (shm-fxhash seed n-bits KVs n-keys ref*) fxh)
   (cond
     [(>= n-keys (expt 2 (- n-bits 1))) ; >= is important o.w. n-bits will not change
@@ -230,6 +239,8 @@ limitations under the License.|#
 
 ;; Returns whether the key was present. The table capacity is not shrunk on removal.
 (define (shm-fxhash-remove! fxh k)
+  (unless (and (fixnum? k) (<= 0 k max-key))
+    (raise-argument-error 'shm-fxhash-remove! "nonnegative fixnum?" k))
   ;; First find the key, then find the last key in the probing sequence, and move the last key
   ;; to the empty slot (unless this was the last key)
   (match-define (shm-fxhash seed n-bits KVs n-keys ref*) fxh)
@@ -295,6 +306,8 @@ limitations under the License.|#
         ref))))
 
 (define (shm-fxhash-ref fxh k)
+  (unless (and (fixnum? k) (unsafe-fx>= k 0))
+    (raise-argument-error 'shm-fxhash-ref "nonnegative fixnum?" k))
   ((shm-fxhash-ref* fxh) k))
 
 (define (shm-fxhash-keys fxh)

@@ -46,57 +46,55 @@ limitations under the License.|#
   (define transition (domain-transition gui-dom))
 
   (define ffmpeg-path (find-executable-path "ffmpeg"))
-  (cond
-    [(not ffmpeg-path)
-     (eprintf "Cannot find ffmpeg. Aborting.\n")
-     #f]
-    [else
-     (define abs-output-path (path->complete-path output-path))
-     (define dir (make-temporary-directory))
+  (unless ffmpeg-path
+    (error 'gui-domain-save-video "Cannot find 'ffmpeg' executable in PATH"))
 
-     (with-handlers ([(λ (_) #t)
-                      (λ (e)
-                        (when (directory-exists? dir)
-                          (delete-directory/files dir))
-                        (raise e))])
-       (displayln "Generating images")
-       (define total-frames (+ 1 (vector-length actions)))
-       (define pg (make-progress-bar #:bar-length 40 #:total total-frames))
-       (for/fold ([state state])
-                 ([act (in-sequences actions '(#f))] ; #f to get the last state too
-                  [i (in-naturals 1)])
-         (update-progress-bar! pg #:n i #:force? (= i total-frames))
-         (define p (state->pict state))
-         (send (pict->bitmap p)
-               save-file
-               (build-path dir (format "img-~a.png" i))
-               'png)
-         (if act (transition state act) state))
-       (clear-progress-bar pg)
+  (define abs-output-path (path->complete-path output-path))
+  (define dir (make-temporary-directory))
 
-       (parameterize ([current-directory dir])
-         ;; Create a palette for best colors and compression
-         (unless (system* ffmpeg-path
-                          "-y" "-i" "img-%d.png" "-vf" "scale=-2:-2,palettegen" "palette.png")
-           (error 'gui-domain-save-video "ffmpeg palette generation failed"))
-         (unless (system*
-                  ffmpeg-path
-                  "-y"
-                  "-framerate" "10"
-                  "-i" "img-%d.png"
-                  "-i" "palette.png"
-                  ;; Pad odd dimensions if necessary, apply palette, hold last frame for 2s
-                  "-lavfi" "scale=-2:-2, tpad=stop_mode=clone:stop_duration=2 [x]; [x][1:v] paletteuse"
-                  "-c:v" "libx264"
-                  "-preset" "veryslow"
-                  abs-output-path)
-           (error 'gui-domain-save-video "ffmpeg video encoding failed"))))
+  (with-handlers ([(λ (_) #t)
+                   (λ (e)
+                     (when (directory-exists? dir)
+                       (delete-directory/files dir))
+                     (raise e))])
+    (displayln "Generating images")
+    (define total-frames (+ 1 (vector-length actions)))
+    (define pg (make-progress-bar #:bar-length 40 #:total total-frames))
+    (for/fold ([state state])
+              ([act (in-sequences actions '(#f))] ; #f to get the last state too
+               [i (in-naturals 1)])
+      (update-progress-bar! pg #:n i #:force? (= i total-frames))
+      (define p (state->pict state))
+      (send (pict->bitmap p)
+            save-file
+            (build-path dir (format "img-~a.png" i))
+            'png)
+      (if act (transition state act) state))
+    (clear-progress-bar pg)
 
-     (when (ask "Do you want to remove intermediate files?")
-       (displayln "Deleting images")
-       (delete-directory/files dir))
+    (parameterize ([current-directory dir])
+      ;; Create a palette for best colors and compression
+      (unless (system* ffmpeg-path
+                       "-y" "-i" "img-%d.png" "-vf" "scale=-2:-2,palettegen" "palette.png")
+        (error 'gui-domain-save-video "ffmpeg palette generation failed"))
+      (unless (system*
+               ffmpeg-path
+               "-y"
+               "-framerate" "10"
+               "-i" "img-%d.png"
+               "-i" "palette.png"
+               ;; Pad odd dimensions if necessary, apply palette, hold last frame for 2s
+               "-lavfi" "scale=-2:-2, tpad=stop_mode=clone:stop_duration=2 [x]; [x][1:v] paletteuse"
+               "-c:v" "libx264"
+               "-preset" "veryslow"
+               abs-output-path)
+        (error 'gui-domain-save-video "ffmpeg video encoding failed"))))
 
-     abs-output-path]))
+  (when (ask "Do you want to remove intermediate files?")
+    (displayln "Deleting images")
+    (delete-directory/files dir))
+
+  abs-output-path)
 
 (module+ test
   (require rackunit

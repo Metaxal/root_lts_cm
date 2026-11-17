@@ -110,7 +110,13 @@ objects with the workers for the next mini-batch.
   (matrix-n-params (CDB-policy-matrix cdb)))
 
 ;; policy-n-cols = number of actions
-(define (make-empty-CDB policy-n-cols #:? [lnBtrain 9.9] #:! βw-depth)
+(define (make-empty-CDB policy-n-cols #:! lnBtrain #:! βw-depth)
+  (unless (exact-positive-integer? policy-n-cols)
+    (raise-argument-error 'make-empty-CDB "exact-positive-integer?" policy-n-cols))
+  (unless (and (real? lnBtrain) (rational? lnBtrain))
+    (error 'make-empty-CDB "Expected finite real lnBtrain, got: ~v" lnBtrain))
+  (unless (and (real? βw-depth) (rational? βw-depth))
+    (error 'make-empty-CDB "Expected finite real βw-depth, got: ~v" βw-depth))
   (CDB #f
        (matrix 0 1 (make-shm-flvector 0))
        (matrix 0 policy-n-cols (make-shm-flvector 0))
@@ -133,20 +139,26 @@ objects with the workers for the next mini-batch.
                                (eprintf "Cannot load CDB from file: ~a\n" file)
                                (raise e))])
     (define raw (fast-load file))
-    (cond
-      [(CDB? raw) raw]
-      ;; Backward compatibility with 4-field CDBs saved without lnBtrain:
-      [(and (struct? raw)
-            (let ([k (prefab-struct-key raw)])
-              (and (pair? k) (eq? (car k) 'CDB)))
-            (= (vector-length (struct->vector raw)) 5))
-       (match-define (vector _ m r p bd) (struct->vector raw))
-       (CDB m r p 9.9 bd)]
-      [else
-       (error 'load-CDB
-              "File ~a does not contain a recognized CDB struct (got: ~v)"
-              file
-              (or (prefab-struct-key raw) raw))])))
+    (define res
+      (cond
+        [(CDB? raw) raw]
+        ;; Backward compatibility with 4-field CDBs saved without lnBtrain:
+        [(and (struct? raw)
+              (let ([k (prefab-struct-key raw)])
+                (and (pair? k) (eq? (car k) 'CDB)))
+              (= (vector-length (struct->vector raw)) 5))
+         (match-define (vector _ m r p bd) (struct->vector raw))
+         (CDB m r p 9.9 bd)]
+        [else
+         (error 'load-CDB
+                "File ~a does not contain a recognized CDB struct (got: ~v)"
+                file
+                (or (prefab-struct-key raw) raw))]))
+    (unless (and (flonum? (CDB-lnBtrain res)) (rational? (CDB-lnBtrain res)))
+      (error 'load-CDB "Invalid non-finite lnBtrain in ~a: ~v" file (CDB-lnBtrain res)))
+    (unless (and (flonum? (CDB-βw-depth res)) (rational? (CDB-βw-depth res)))
+      (error 'load-CDB "Invalid non-finite βw-depth in ~a: ~v" file (CDB-βw-depth res)))
+    res))
 
 ;; Use this function to make sure that the shared CDB is closed properly, and doesn't leak
 ;; shared memory (which can be persistent!)
@@ -176,6 +188,11 @@ objects with the workers for the next mini-batch.
               "Possible cause: the current collect-contexts function does not match the one used to create the CDB.")
              mutex-dicts-len
              ctxs-len))
+    (when (< (flvector-length rows) mutex-dicts-len)
+      (error 'ctxs->rows!
+             "rows flvector length (~a) is smaller than CDB mutex-sets count (~a)"
+             (flvector-length rows)
+             mutex-dicts-len))
     (for ([i (in-range ctxs-len)]
           [mutex-dict (in-vector mutex-dicts)])
       (define ctx (fl->fx (unsafe-flvector-ref ctxs i)))
@@ -203,6 +220,9 @@ objects with the workers for the next mini-batch.
      (for ([md (in-vector mutex-dicts)]
            [i (in-naturals)])
        (match-define (shm-fxhash-faslable seed n-bits KVs _count) (shm-fxhash->faslable md))
+       (define kv-ptr (shm-fxvector-ptr KVs))
+       (unless kv-ptr
+         (error 'get-cdb-c-tables "CDB mutex-dict ~a has been closed (NULL pointer)" i))
        (define w (integer-length seed))
        (define w-m (max 0 (- w n-bits)))
        (define code-mask (- (fxlshift 1 n-bits) 1))
@@ -212,7 +232,7 @@ objects with the workers for the next mini-batch.
        (ptr-set! tables-ptr _int64 (+ base 1) w-m)
        (ptr-set! tables-ptr _int64 (+ base 2) code-mask)
        (ptr-set! tables-ptr _int64 (+ base 3) kv-mask)
-       (ptr-set! tables-ptr _pointer (+ base 4) (shm-fxvector-ptr KVs)))
+       (ptr-set! tables-ptr _pointer (+ base 4) kv-ptr))
      (hash-set! cdb-c-tables-cache cdb (cons n-rows tables-flv))
      tables-flv]))
 
@@ -234,11 +254,20 @@ objects with the workers for the next mini-batch.
                "Possible cause: the current collect-contexts function does not match the one used to create the CDB.")
               mutex-dicts-len
               ctxs-len))
+     (when (< (flvector-length rows) mutex-dicts-len)
+       (error 'ctxs->rows!
+              "rows flvector length (~a) is smaller than CDB mutex-sets count (~a)"
+              (flvector-length rows)
+              mutex-dicts-len))
      (define tables-flv (get-cdb-c-tables cdb))
-     (ctxs_to_rows mutex-dicts-len
-                   (flvector->cpointer tables-flv)
-                   (flvector->cpointer ctxs)
-                   (flvector->cpointer rows))]))
+     (define n-sel
+       (ctxs_to_rows mutex-dicts-len
+                     (flvector->cpointer tables-flv)
+                     (flvector->cpointer ctxs)
+                     (flvector->cpointer rows)))
+     (when (< n-sel 0)
+       (error 'ctxs->rows! "ctxs_to_rows failed with code ~a (n-mutex-sets: ~a)" n-sel mutex-dicts-len))
+     n-sel]))
 
 (struct ctx-callback-wrapper (proc need-ctxs?)
   #:property prop:procedure (struct-field-index proc))
@@ -284,9 +313,12 @@ objects with the workers for the next mini-batch.
                         #:? [ε-mix 0.]
                         #:? [vec-out (make-flvector (matrix-n-cols mat))])
   (match-define (matrix n-rows n-cols βmatrix) mat)
+  (define βptr (shm-flvector-ptr βmatrix))
+  (when (and (> n-rows 0) (not βptr))
+    (error 'matrix-softmax "Matrix shm-flvector has been closed (NULL pointer)"))
 
   (define result
-    (softmax (shm-flvector-ptr βmatrix)
+    (softmax βptr
              n-rows
              n-cols
              (and selected-rows (flvector->cpointer selected-rows))
@@ -346,29 +378,38 @@ objects with the workers for the next mini-batch.
 
   (define rows #f)
   (define ctxs-flv #f)
+  (define ctxs-len 0)
   (define ctx-idx 0)
+  (define max-exact-fl-fixnum 9007199254740991)
   (define (fast-collect! v)
+    (unless (and (fixnum? v) (fx<= 0 v max-exact-fl-fixnum) (fx< ctx-idx ctxs-len))
+      (error 'CDB-predictor
+             "Invalid context ~v at index ~a (expected fixnum in [0, 2^53 - 1] and index < ~a)"
+             v ctx-idx ctxs-len))
     (unsafe-flvector-set! ctxs-flv ctx-idx (fx->fl v))
-    (set! ctx-idx (+ ctx-idx 1)))
+    (set! ctx-idx (fx+ ctx-idx 1)))
   (define ctxs #f)
 
   (define (get-contexts! domain-state nd)
     (cond [ctxs-flv
-           ;; NOTICE: It is important that collect-contexts sets all the contexts,
-           ;; otherwise the contexts of some other nodes will be used.
            (set! ctx-idx 0)
-           (collect-contexts domain-state nd fast-collect!)]
+           (collect-contexts domain-state nd fast-collect!)
+           (unless (fx= ctx-idx ctxs-len)
+             (error 'CDB-predictor
+                    "collect-contexts emitted ~a contexts, expected ~a"
+                    ctx-idx ctxs-len))]
           [else
            ;; First time we request contexts. We don't yet know the number of mutex sets
            (define setter (make-fx->flvector-collector))
            (collect-contexts domain-state nd setter)
-           (set! ctxs-flv (setter))])
+           (set! ctxs-flv (setter))
+           (set! ctxs-len (flvector-length ctxs-flv))])
     ctxs-flv)
 
   ;; The predictor
   (λ (domain-state nd)
     (get-contexts! domain-state nd)
-    (define n-mutex-sets (flvector-length ctxs-flv))
+    (define n-mutex-sets ctxs-len)
     (unless rows
       (set! rows (make-flvector n-mutex-sets 0.)))
     (define d (node-depth nd))
@@ -388,13 +429,17 @@ objects with the workers for the next mini-batch.
                   n-mutex-sets))
          (define cur-n-rows (matrix-n-rows policy-mat))
          (define tables-flv (get-cdb-c-tables cdb))
+         (define policy-ptr (shm-flvector-ptr (matrix-vec policy-mat)))
+         (define rerooter-ptr (shm-flvector-ptr (matrix-vec rerooter-mat)))
+         (unless (and policy-ptr rerooter-ptr)
+           (error 'CDB-predictor "CDB parameter matrix has been closed (NULL pointer)"))
          (define n-sel
            (cdb_predict_step n-mutex-sets
                              (flvector->cpointer tables-flv)
                              (flvector->cpointer ctxs-flv)
                              (flvector->cpointer rows)
-                             (shm-flvector-ptr (matrix-vec policy-mat))
-                             (shm-flvector-ptr (matrix-vec rerooter-mat))
+                             policy-ptr
+                             rerooter-ptr
                              cur-n-rows
                              n-cols
                              ε-mix

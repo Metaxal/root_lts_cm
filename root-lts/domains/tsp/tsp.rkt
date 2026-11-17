@@ -252,8 +252,17 @@ limitations under the License.|#
 ;; Assumes that no other city besides an initial city at the agent's start position has been visited.
 (define (problem-string->tsp str)
   (define tokens (string-split str "|"))
+  (unless (>= (length tokens) 2)
+    (error 'problem-string->tsp "Invalid TSP problem string (fewer than 2 header tokens): ~v" str))
   (define n-rows (string->number (first tokens)))
   (define n-cols (string->number (second tokens)))
+  (unless (and (exact-positive-integer? n-rows) (exact-positive-integer? n-cols))
+    (error 'problem-string->tsp "Invalid board dimensions (~v x ~v) in TSP problem string" n-rows n-cols))
+  (define cell-tokens (drop tokens 2))
+  (unless (= (length cell-tokens) (* n-rows n-cols))
+    (error 'problem-string->tsp
+           "Expected ~a cell tokens for ~ax~a board, got ~a"
+           (* n-rows n-cols) n-rows n-cols (length cell-tokens)))
   (define brd (make-board n-rows n-cols cell-empty))
   (define city-row-list '())
   (define city-col-list '())
@@ -262,31 +271,38 @@ limitations under the License.|#
   (define city-idx 0)
   (define start-city #f)
 
-  (for ([tok (in-list (drop tokens 2))]
+  (for ([tok (in-list cell-tokens)]
         [i (in-naturals)])
     (define-values (row col) (quotient/remainder i n-cols))
     (define val (string->number tok))
-    (when (= val cell-city-visited)
-      (error "Not implemented: cell-city-visited"))
-    (when (= val cell-wall)
-      (board-set! brd row col cell-wall))
-    (when (or (= val cell-agent)
-              (= val cell-agent-at-city)
-              (= val cell-agent-at-start-city))
-      (assert (not agent-row)) ; only one location for the agent
-      (set! agent-row row)
-      (set! agent-col col))
-    (when (or (= val cell-agent-at-city)
-              (= val cell-agent-at-start-city))
-      (set! start-city city-idx))
-
-    (when (or (= val cell-city-unvisited)
-              (= val cell-start-city)
-              (= val cell-agent-at-city)
-              (= val cell-agent-at-start-city))
-      (cons! city-row-list row)
-      (cons! city-col-list col)
-      (++ city-idx)))
+    (unless (exact-integer? val)
+      (error 'problem-string->tsp "Non-integer cell token ~v at index ~a" tok i))
+    (cond
+      [(= val cell-empty) (void)]
+      [(= val cell-wall)
+       (board-set! brd row col cell-wall)]
+      [(= val cell-agent)
+       (assert (not agent-row)) ; only one location for the agent
+       (set! agent-row row)
+       (set! agent-col col)]
+      [(or (= val cell-city-unvisited)
+           (= val cell-start-city))
+       (cons! city-row-list row)
+       (cons! city-col-list col)
+       (++ city-idx)]
+      [(or (= val cell-agent-at-city)
+           (= val cell-agent-at-start-city))
+       (assert (not agent-row)) ; only one location for the agent
+       (set! agent-row row)
+       (set! agent-col col)
+       (set! start-city city-idx)
+       (cons! city-row-list row)
+       (cons! city-col-list col)
+       (++ city-idx)]
+      [(= val cell-city-visited)
+       (error 'problem-string->tsp "Not implemented: cell-city-visited")]
+      [else
+       (error 'problem-string->tsp "Unknown cell code ~v (token ~v) at index ~a" val tok i)]))
 
   (unless agent-row
     (error 'problem-string->tsp "No agent found in problem string"))

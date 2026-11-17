@@ -40,29 +40,31 @@ limitations under the License.|#
   (server-command-line #:more-globals (list *size* *problems* *test* *walk-min* *walk-max* *n-problems*))
   ;———————————————————————————————————————————————————————————————————————————————————————————————
 
-  (define-values (problems-file test-file)
-    (call-with-random-seed
-     data-gen-seed
-     (λ ()
-       (define pdir problems-dir)
-       (define (generate-problems-file)
-         (define (get-problems)
-           (domain-generate-random-problems the-domain
-                                            #:make-solved-state (λ () (make-stp (*size*)))
-                                            #:n-problems (*n-problems*)
-                                            #:walk-min (*walk-min*) #:walk-max (*walk-max*)))
-         (define name (format "stp~ax~a-~a-walk~a-~a.rktd" (*size*) (*size*) (*n-problems*) (*walk-min*) (*walk-max*)))
-         (define fpath (build-path pdir name))
-         (domain-write-problems-to-file the-domain #:get-problems get-problems #:file fpath #:exists 'skip))
-
-       (values
-        (or (*problems*) (generate-problems-file))
-        (and (or (*test-only?*)
-                 (<= (*test-after-bootstrap-iteration*) (*bootstrap-iterations*)))
-             (or (*test*)
-                 (and (= (*size*) 5)
-                      (get-test-orig pdir))
-                 (generate-test-file #:size (*size*) #:n-problems 1000 #:dir pdir)))))))
+  (define pdir problems-dir)
+  (define problems-file
+    (or (*problems*)
+        (call-with-random-seed
+         data-gen-seed
+         (λ ()
+           (define (get-problems)
+             (domain-generate-random-problems the-domain
+                                              #:make-solved-state (λ () (make-stp (*size*)))
+                                              #:n-problems (*n-problems*)
+                                              #:walk-min (*walk-min*)
+                                              #:walk-max (*walk-max*)))
+           (define name (format "stp~ax~a-~a-walk~a-~a.rktd" (*size*) (*size*) (*n-problems*) (*walk-min*) (*walk-max*)))
+           (define fpath (build-path pdir name))
+           (domain-write-problems-to-file the-domain #:get-problems get-problems #:file fpath #:exists 'skip)))))
+  (define test-file
+    (and (or (*test-only?*)
+             (<= (*test-after-bootstrap-iteration*) (*bootstrap-iterations*)))
+         (or (*test*)
+             (and (= (*size*) 5)
+                  (get-test-orig pdir))
+             (call-with-random-seed
+              (+ data-gen-seed 1)
+              (λ ()
+                (generate-test-file #:size (*size*) #:n-problems 1000 #:dir pdir))))))
 
   (search-and-learn-server
    #:domain-file (build-path domains-dir "stp")

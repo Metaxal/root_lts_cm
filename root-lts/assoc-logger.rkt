@@ -131,10 +131,22 @@ limitations under the License.|#
 
 ;; Extracts the 'info dictionary from a parsed log dlist (updating 'βw-depth to the latest logged value if any).
 (define (dlist-info dl)
-  (define base-info (dict-ref (dict-ref dl '(state . init) '()) 'info #f))
-  (and base-info
-       (let ([last-βw-depth
-              (for/fold ([v #f]) ([entry (in-list dl)] #:when (dict? entry))
+  (unless (list? dl)
+    (raise-argument-error 'dlist-info "list?" dl))
+  (for ([entry (in-list dl)])
+    (unless (dict? entry)
+      (error 'dlist-info "Malformed non-dictionary entry in log dlist: ~v" entry)))
+  (define init-entry
+    (findf (λ (entry) (eq? (dict-ref entry 'state #f) 'init)) dl))
+  (and init-entry
+       (let ([base-info
+              (dict-ref init-entry 'info
+                        (λ ()
+                          (error 'dlist-info
+                                 "(state . init) entry is missing 'info dictionary: ~v"
+                                 init-entry)))]
+             [last-βw-depth
+              (for/fold ([v #f]) ([entry (in-list dl)])
                 (or (dict-ref entry 'βw-depth #f)
                     (dict-ref entry 'wt-gamma #f)
                     v))])

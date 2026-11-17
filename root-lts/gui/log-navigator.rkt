@@ -32,13 +32,13 @@ limitations under the License.|#
     (define fstr (path-string->string f))
     (cond
       [(not (dict? v))
-       (printf "Not a dict, skipping: ~v\n" fstr)
+       (eprintf "Not a dict, skipping: ~v\n" fstr)
        '()]
       [(dict-ref v 'info #f)
        =>
-       (λ (v) (cons (cons 'log-file fstr) v) )]
+       (λ (v) (cons (cons 'log-file fstr) v))]
       [else
-       (printf "No info, skipping: ~v\n" fstr)
+       (eprintf "No info, skipping: ~v\n" fstr)
        '()])))
 
 (define (infos->hash infos)

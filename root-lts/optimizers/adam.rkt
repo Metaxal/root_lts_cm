@@ -153,6 +153,8 @@ limitations under the License.|#
         [old-β  (in-shm-flvector βmatrix start end)]
         [old-mt (in-flvector momentum    start end)]
         [old-vt (in-flvector √ema-g²     start end)])
+    (unless (rational? g)
+      (error 'adam-update! "Non-finite gradient ~v at index ~a" g idx))
     (unless (zero? g)
       ;; Update the first moment
       (define new-mt (fl+ (fl*   γ1 old-mt)

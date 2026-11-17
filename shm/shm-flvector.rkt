@@ -141,8 +141,9 @@ limitations under the License.|#
   dest)
 
 (define (close-shm-flvector sflv)
-  (when (and (shm-flvector? sflv)
-             (not (flvector+shm? sflv)))
+  (unless (shm-flvector? sflv)
+    (raise-argument-error 'close-shm-flvector "shm-flvector?" sflv))
+  (unless (flvector+shm? sflv)
     (close-shm sflv)))
 
 ;; This struct ensures that the original flvector is not GC'ed

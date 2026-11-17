@@ -301,9 +301,13 @@ limitations under the License.|#
 
   (define (read-length)
     (define x (read-value _byte))
-    (if (= x 255)
-        (read-value _int64)
-        x))
+    (define len
+      (if (= x 255)
+          (read-value _int64)
+          x))
+    (when (< len 0)
+      (error 'mem-read "Invalid negative length in fasl stream: ~a" len))
+    len)
 
   (define (read-bytes)
     (define len (read-length))

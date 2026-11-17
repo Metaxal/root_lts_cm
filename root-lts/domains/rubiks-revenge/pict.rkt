@@ -55,6 +55,8 @@ limitations under the License.|#
 ;; On the left are the left, back and down faces seen through the cube (and not by rotating the cube)
 ;; On the right are the up, front, right faces.
 (define (faces->pict faces)
+  (unless (and (list? faces) (= (length faces) 6))
+    (raise-argument-error 'faces->pict "list of 6 face boards" faces))
   (define-values (up front right back left down) (apply values faces))
 
   (define front-pict (make-face front))
@@ -116,7 +118,8 @@ limitations under the License.|#
             (for/list ([i 10])
               (centered-at (cellophane (disk (* i 0.4 cubie-width)) 0.07)
                            (* 2. cubie-width) (* 2 cubie-width))))]
-    [else (hc-append 3 bdl-pict fur-pict)]))
+    [(none) (hc-append 3 bdl-pict fur-pict)]
+    [else (error 'faces->pict "Unknown cube-style: ~v (expected 'cube, 'dashed-lines, 'shade, or 'none)" (cube-style))]))
 
 (define (cube->pict cub)
   (faces->pict (cube->face-boards cub)))

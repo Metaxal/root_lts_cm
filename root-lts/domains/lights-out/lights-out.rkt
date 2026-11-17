@@ -72,7 +72,11 @@ limitations under the License.|#
                                   #:max-value 1 #:pad-value 0))
 
 (define (do-action! lo act)
-  (define-values (row col) (quotient/remainder act game-width))
+  (define n-cols (board-n-cols lo))
+  (define max-act (* (board-n-rows lo) n-cols))
+  (unless (and (exact-integer? act) (<= 0 act (- max-act 1)))
+    (raise-argument-error 'do-action! (format "integer in [0, ~a]" (- max-act 1)) act))
+  (define-values (row col) (quotient/remainder act n-cols))
   (for ([dr (in-list '(-1 0 0 0 1))]
         [dc (in-list '(0 -1 0 1 0))])
     (define r (+ row dr))
@@ -98,6 +102,10 @@ limitations under the License.|#
                 n-cols)))
 
 (define (spec->lights spec)
+  (unless (and (pair? spec)
+               (exact-positive-integer? (car spec))
+               (exact-nonnegative-integer? (cdr spec)))
+    (error 'spec->lights "Invalid Lights Out spec: ~v" spec))
   (define n-cols (car spec))
   (fixnum->lights (cdr spec) n-cols))
 

@@ -44,8 +44,18 @@ limitations under the License.|#
 (define (markdown-table headers rows #:align [align 'left])
   (define n-cols (length headers))
   (define aligns
-    (cond [(list? align) align]
+    (cond [(list? align)
+           (unless (= (length align) n-cols)
+             (error 'markdown-table
+                    "Alignment list length (~a) does not match header count (~a)"
+                    (length align) n-cols))
+           align]
           [else (make-list n-cols align)]))
+  (for ([row (in-list rows)])
+    (unless (= (length row) n-cols)
+      (error 'markdown-table
+             "Row length (~a) does not match header count (~a): ~v"
+             (length row) n-cols row)))
   (define (fmt-val v) (if (string? v) v (~a v)))
   (define str-rows (map (λ (row) (map fmt-val row)) rows))
   (define str-headers (map fmt-val headers))
@@ -54,10 +64,7 @@ limitations under the License.|#
     (for/list ([i (in-range n-cols)])
       (apply max
              (string-length (list-ref str-headers i))
-             (map (λ (row)
-                    (if (< i (length row))
-                        (string-length (list-ref row i))
-                        0))
+             (map (λ (row) (string-length (list-ref row i)))
                   str-rows))))
   (define (pad s w a)
     (case a
@@ -168,13 +175,12 @@ limitations under the License.|#
   (define train-dls (map cons names (map dlist-train-dlist dls)))
   (define test-dls  (map cons names (map dlist-test-dlist dls)))
 
-  ;; 3. Extract and diff hyperparameters
+  ;; 3. Extract and diff hyperparameters (keeping `names` separate so duplicate labels
+  ;;    are never stripped into `common` by `split-common-keys`)
   (define infos
-    (for/list ([dl (in-list dls)] [name (in-list names)] [f (in-list files)])
+    (for/list ([dl (in-list dls)] [f (in-list files)])
       (define info (dlist-info dl))
-      (if info
-          (list* (cons 'log-name name) (cons 'file (~a f)) info)
-          (list  (cons 'log-name name) (cons 'file (~a f))))))
+      (cons (cons 'file (~a f)) (or info '()))))
 
   (define-values (common differ)
     (if (<= (length infos) 1)
@@ -219,7 +225,8 @@ limitations under the License.|#
     (filter key-info-default?
             (filter key-info? (flatten plot-key-infos))))
 
-  (define plot-files '()) ; (list (cons label filename))
+  ;; Ordered list of `(list 'ok label fname)` or `(list 'error label err-msg)`
+  (define plot-entries '())
 
   (when (and plots? (any-non-empty? (map cdr train-dls)))
     (eprintf "Generating ~a plots...\n" (length default-plot-kinfos))
@@ -230,8 +237,11 @@ limitations under the License.|#
         (define label (key-info-label kinfo))
         (define fname (string-append (sanitize-filename label) ".svg"))
         (define plot-path (build-path out-dir "plots" fname))
-        (with-handlers ([exn:fail? (λ (e)
-                                     (eprintf "  ✗ ~a: ~a\n" label (exn-message e)))])
+        (with-handlers ([exn:fail?
+                         (λ (e)
+                           (define msg (exn-message e))
+                           (eprintf "  ✗ ~a: ~a\n" label msg)
+                           (set! plot-entries (cons (list 'error label msg) plot-entries)))])
           (define plot-proc
             (plot-key train-dls
                       #:x-key x-key
@@ -243,10 +253,18 @@ limitations under the License.|#
                       #:y-transform-label y-transform-label
                       #:y-log-scale? (key-info-log-scale? kinfo)))
           (plot-proc #:out-file (path->string plot-path))
-          (set! plot-files (cons (cons label fname) plot-files))
+          (unless (file-exists? plot-path)
+            (error 'generate-report "Plot output file was not written: ~a" plot-path))
+          (set! plot-entries (cons (list 'ok label fname) plot-entries))
           (eprintf "  ✓ ~a\n" label)))))
 
-  (set! plot-files (reverse plot-files))
+  (set! plot-entries (reverse plot-entries))
+  (define n-ok-plots
+    (count (λ (entry) (eq? (first entry) 'ok)) plot-entries))
+  (define plot-errors
+    (for/list ([entry (in-list plot-entries)]
+               #:when (eq? (first entry) 'error))
+      (cons (second entry) (third entry))))
 
   ;; 7. Write report.md
   (define report-path (build-path out-dir "report.md"))
@@ -265,12 +283,20 @@ limitations under the License.|#
       (printf "> Source: `~a`  \n" cmp-name)
       (printf "> Logs: ~a\n\n" (length files))
 
-      ;; Training curves (plots first)
-      (unless (empty? plot-files)
+      ;; Training curves (plots + commented errors in place)
+      (unless (empty? plot-entries)
         (printf "## Training Curves\n\n")
-        (for ([(label fname) (in-dict plot-files)])
-          (printf "### ~a\n\n" label)
-          (printf "![~a](plots/~a)\n\n" label fname)))
+        (for ([entry (in-list plot-entries)])
+          (match entry
+            [(list 'ok label fname)
+             (printf "### ~a\n\n" label)
+             (printf "![~a](plots/~a)\n\n" label fname)]
+            [(list 'error label err-msg)
+             (define one-line
+               (string-replace (string-replace err-msg "-->" "-- >") "\n" " "))
+             (printf "### ~a\n\n" label)
+             (printf "<!-- ERROR generating plot ~v: ~a -->\n" label one-line)
+             (printf "> **Plot error (`~a`):** `~a`\n\n" label one-line)])))
 
       ;; Test results
       (printf "## Test Results\n\n")
@@ -283,17 +309,17 @@ limitations under the License.|#
                 (markdown-table
                  '("Parameter" "Value")
                  (for/list ([(k v) (in-dict common)]
-                            #:unless (memq k '(log-name file)))
+                            #:unless (memq k '(file)))
                    (list (~a k) (~v v))))))
 
       ;; Per-experiment differences
       (unless (empty? differ)
         (printf "## Experiment Details\n\n")
-        (for ([d (in-list differ)])
-          (printf "### ~a\n\n" (dict-ref d 'log-name "???"))
+        (for ([d (in-list differ)]
+              [name (in-list names)])
+          (printf "### ~a\n\n" name)
           (define rows
-            (for/list ([(k v) (in-dict d)]
-                       #:unless (memq k '(log-name)))
+            (for/list ([(k v) (in-dict d)])
               (list (~a k) (~v v))))
           (unless (empty? rows)
             (printf "~a\n\n" (markdown-table '("Parameter" "Value") rows)))))))
@@ -307,6 +333,7 @@ limitations under the License.|#
          (filter . ,filter-pattern)
          (generated . ,(iso-now))
          (common . ,common)
+         (plot-errors . ,plot-errors)
          (experiments
           . ,(for/list ([(name test-dl) (in-dict test-dls)]
                         #:when (not (empty? test-dl)))
@@ -320,8 +347,14 @@ limitations under the License.|#
   (eprintf "\n──────────────────────────────────\n")
   (eprintf "Report: ~a\n" report-path)
   (eprintf "Data:   ~a\n" data-path)
-  (eprintf "Plots:  ~a files\n" (length plot-files))
+  (eprintf "Plots:  ~a ok, ~a errors\n" n-ok-plots (length plot-errors))
   report-path)
+
+(define (parse-positive-int flag-name s)
+  (define n (string->number s))
+  (unless (exact-positive-integer? n)
+    (error 'report "Invalid positive integer for ~a: ~v" flag-name s))
+  n)
 
 ;; ============================================================================
 ;; CLI
@@ -359,10 +392,10 @@ limitations under the License.|#
       (no-plots? #t)]
      ["--width" w
       "Plot width in pixels (default: 800)"
-      (pw (string->number w))]
+      (pw (parse-positive-int "--width" w))]
      ["--height" h
       "Plot height in pixels (default: 400)"
-      (ph (string->number h))]
+      (ph (parse-positive-int "--height" h))]
      ["--columns" c
       "Comma-separated list of test columns to show (overrides defaults)"
       (cols (string-split c ","))]
@@ -390,3 +423,50 @@ limitations under the License.|#
                    #:plot-height (ph)
                    #:columns (cols)
                    #:extra-columns (extra-cols)))
+
+(module+ test
+  (require rackunit)
+
+  ;; `markdown-table` rejects mismatched alignment/row lengths
+  (check-exn exn:fail? (λ () (markdown-table '("A" "B") '(("1")) #:align 'left)))
+  (check-exn exn:fail? (λ () (markdown-table '("A" "B") '(("1" "2")) #:align '(left))))
+  (check-exn exn:fail? (λ () (parse-positive-int "--width" "800px")))
+
+  ;; `generate-report` writes commented errors into `report.md` instead of aborting or writing broken SVG links
+  (define tmp-dir (make-temporary-directory "report-test-~a"))
+  (dynamic-wind
+    void
+    (λ ()
+      (define log1 (build-path tmp-dir "run1.rktd"))
+      ;; Include `%batch solved now` data so plot 1 succeeds, while omitting `'search-results`
+      ;; so `Solution length (avg)` fails and gets recorded as a commented error in `report.md`:
+      (with-output-to-file log1 #:exists 'replace
+        (λ ()
+          (writeln '((state . init) (info . ((seed . 101)))))
+          (writeln '((state . train)
+                     (bootstrap-iter . 1)
+                     (optim-iter . 1)
+                     (n-pb-batch . 10)
+                     (n-solved-now . 5)))
+          (writeln '((state . train)
+                     (bootstrap-iter . 2)
+                     (optim-iter . 2)
+                     (n-pb-batch . 10)
+                     (n-solved-now . 8)))))
+      (define cmp (build-path tmp-dir "test.cmp.rktd"))
+      (write-to-file `((text . ,(format "~a # run-one\n" (path->string log1))))
+                     cmp
+                     #:exists 'replace)
+      (define out-dir (build-path tmp-dir "out"))
+      (parameterize ([current-error-port (open-output-nowhere)])
+        (generate-report cmp out-dir))
+      (define md (file->string (build-path out-dir "report.md")))
+      (define expected-svg (string-append (sanitize-filename "%batch solved now") ".svg"))
+      (check-true (string-contains? md (format "![%batch solved now](plots/~a)" expected-svg)))
+      (check-true (file-exists? (build-path out-dir "plots" expected-svg)))
+      (check-true (string-contains? md "<!-- ERROR generating plot \"Solution length (avg)\":"))
+      (check-false (string-contains? md (format "](plots/~a.svg)" (sanitize-filename "Solution length (avg)"))))
+      (define audit (file->value (build-path out-dir "data.rktd")))
+      (check-true (pair? (dict-ref audit 'plot-errors))))
+    (λ ()
+      (delete-directory/files tmp-dir #:must-exist? #f))))

@@ -144,5 +144,6 @@ limitations under the License.|#
   sfxv)
 
 (define (close-shm-fxvector sfxv)
-  (when (shm-fxvector? sfxv)
-    (close-shm sfxv)))
+  (unless (shm-fxvector? sfxv)
+    (raise-argument-error 'close-shm-fxvector "shm-fxvector?" sfxv))
+  (close-shm sfxv))

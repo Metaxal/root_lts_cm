@@ -129,6 +129,8 @@ limitations under the License.|#
                   (define v (dict-ref r 'vt-seq #f))
                   (and v (flvector-sum v)))
                 results*))
+  (define has-replay-time?
+    (and (pair? results*) (dict-has-key? (first results*) 'replay-time-ms)))
   (define table
     (apply
      list-stats-table
@@ -137,14 +139,17 @@ limitations under the License.|#
      (cons "length"         (map (key-ref 'depth)            results*))
      (cons "time-ms"        (map (key-ref 'time-ms)          results*))
      (if long?
-         (list
-          (cons "replay-time-ms" (map (key-ref 'replay-time-ms 0) results*))
-          (cons "w1"             (filter-map (key-ref 'w1)        results*)) ; remove solved-at-root entries
-          (cons "v1"             (filter-map (key-ref 'v1)        results*))
-          (cons "∑v*"            sum-v*s) ; on-solution-path cumulative pre-robust weight
-          (cons "w<T"            (map (key-ref 'w<T)              results*))
-          (cons "v<T"            (map (key-ref 'v<T)              results*))
-          (cons "log-u<T"        (map (key-ref 'log-u<T)          results*)))
+         (append
+          (if has-replay-time?
+              (list (cons "replay-time-ms" (map (key-ref 'replay-time-ms) results*)))
+              '())
+          (list
+           (cons "w1"             (filter-map (key-ref 'w1)        results*)) ; remove solved-at-root entries
+           (cons "v1"             (filter-map (key-ref 'v1)        results*))
+           (cons "∑v*"            sum-v*s) ; on-solution-path cumulative pre-robust weight
+           (cons "w<T"            (map (key-ref 'w<T)              results*))
+           (cons "v<T"            (map (key-ref 'v<T)              results*))
+           (cons "log-u<T"        (map (key-ref 'log-u<T)          results*))))
          '())))
   (when (current-assoc-logger)
     (assoc-log! 'search-results table))

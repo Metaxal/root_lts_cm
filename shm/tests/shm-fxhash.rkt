@@ -123,11 +123,16 @@ limitations under the License.|#
       (check set=? (shm-fxhash->list fxh) '((1 . -1) (2 . -222) (3 . -3) (4 . -4)))
       (close-shm-fxhash fxh))
 
-    (test-case "dict-ref fallback procedure"
+    (test-case "dict-ref fallback and missing-key error"
       (define fxh (make-shm-fxhash))
-      ;; Verify that dict-ref correctly handles a missing key with a fallback procedure
+      (check-exn exn:fail:contract? (λ () (dict-ref fxh 999)))
+      (check-equal? (dict-ref fxh 999 #f) #f)
       (check-equal? (dict-ref fxh 999 (λ () 'fallback-value)) 'fallback-value)
-      (close-shm-fxhash fxh))
+      (check-exn exn:fail:contract? (λ () (shm-fxhash-ref fxh -1)))
+      (check-exn exn:fail:contract? (λ () (shm-fxhash-remove! fxh -1)))
+      (close-shm-fxhash fxh)
+      (check-exn exn:fail:contract? (λ () (make-shm-fxhash '((-1 . 10)))))
+      (check-exn exn:fail? (λ () (make-shm-fxhash '((5 . 10) (5 . 20))))))
 
     (test-case "make-shm-fxhash with fixed seed and incremental set!"
       (define keys '(0 1 2 3 4))

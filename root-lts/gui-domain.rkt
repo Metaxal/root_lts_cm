@@ -49,8 +49,10 @@ limitations under the License.|#
      (dynamic-require domain-path 'the-gui-domain)]
     [else
      (define resolved (resolve-domain-file domain-path))
-     (define dir (if (and (path-string? resolved) (file-exists? resolved))
-                     (path-only resolved)
-                     domain-path))
-     (dynamic-require (build-path dir "gui-domain.rkt") 'the-gui-domain)]))
+     (unless resolved
+       (raise-argument-error 'dynamic-require-gui-domain "(or/c symbol? path-string?)" domain-path))
+     (define gui-file (build-path (path-only resolved) "gui-domain.rkt"))
+     (unless (file-exists? gui-file)
+       (error 'dynamic-require-gui-domain "GUI domain file not found: ~a" gui-file))
+     (dynamic-require gui-file 'the-gui-domain)]))
 

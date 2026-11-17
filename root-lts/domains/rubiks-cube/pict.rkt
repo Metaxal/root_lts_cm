@@ -53,6 +53,8 @@ limitations under the License.|#
 ;; On the left are the left, back and down faces seen through the cube (and not by rotating the cube)
 ;; On the right are the up, front, right faces.
 (define (faces->pict faces)
+  (unless (and (list? faces) (= (length faces) 6))
+    (raise-argument-error 'faces->pict "list of 6 face boards" faces))
   (define-values (up front right back left down) (apply values faces))
 
   (define front-pict (make-face front #:size 20))

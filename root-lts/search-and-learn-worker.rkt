@@ -42,7 +42,10 @@ limitations under the License.|#
 (define (update-cdb! cdb-share)
   (define cdb
     (cdb-ref!
-     #:key (matrix-share-n-rows (CDB-share-w-share cdb-share))
+     #:key (list (CDB-share-mutex-dict-names cdb-share)
+                 (CDB-share-w-share cdb-share)
+                 (CDB-share-π-share cdb-share)
+                 (CDB-share-lnBtrain cdb-share))
      (λ (old-cdb)
        (when old-cdb (close-CDB old-cdb))
        (share->CDB cdb-share))))
@@ -55,7 +58,7 @@ limitations under the License.|#
 (define   policy-gradient-ref! (make-cache-ref! #f))
 (define (update-worker-gradient! gradient-ref! mat optimization-iter)
   (gradient-ref!
-   #:key optimization-iter
+   #:key (cons optimization-iter (matrix-n-params mat))
    (λ (old)
      (cond
        [(and old (= (matrix-n-params mat) (shm-flvector-length old)))
@@ -178,7 +181,8 @@ limitations under the License.|#
     string->symbol)
   (void (globals->command-line))
 
-  (assert (file-exists? (*domain-file*)))
+  (assert (and (*domain-file*) (file-exists? (*domain-file*))) (*domain-file*))
+  (assert (symbol? (*collect-contexts*)) (*collect-contexts*))
   (set-domain! (*domain-file*) #:collect-contexts-id (*collect-contexts*))
 
   (start-remote-call-worker))
@@ -193,10 +197,9 @@ limitations under the License.|#
   ;; Simple enough to solve it with uniform search
   (define cdb (make-empty-CDB 4 #:lnBtrain (log 2000.) #:βw-depth 0.5))
   (random-seed 123)
+  (define pb-serial ((domain-serialize the-domain) (make-stp 5 #:n-scrambles 4)))
   (define result
-    (worker-search+update-gradient! #:problem-serial
-                                    ((domain-serialize the-domain)
-                                     (make-stp 5 #:n-scrambles 4))
+    (worker-search+update-gradient! #:problem-serial pb-serial
                                     #:problem-idx 0
                                     #:max-visits 2000
                                     #:visits-slack-factor 1.
@@ -213,10 +216,31 @@ limitations under the License.|#
                                     #:problem-weight 1.
                                     #:collect-gradients? #false))
   (check-true (result-solved? result))
-  (define wgrad (dict-ref result 'rerooter-gradient-name #f))
-  (when wgrad (close-shm-flvector wgrad))
-  (define πgrad (dict-ref result 'policy-gradient-name #f))
-  (when πgrad (close-shm-flvector πgrad))
+  (check-false (dict-ref result 'rerooter-gradient-name #f))
+  (check-false (dict-ref result 'policy-gradient-name #f))
+  (extend-CDB! cdb (vector (dict-ref result 'new-ctxs)))
+  (define result2
+    (worker-search+update-gradient! #:problem-serial pb-serial
+                                    #:problem-idx 0
+                                    #:max-visits 2000
+                                    #:visits-slack-factor 1.
+                                    #:policy-ε-mix 0.0
+                                    #:learn-βw-depth? #false
+                                    #:wt-robust? #true
+                                    #:lts? #false
+                                    #:pruning? #true
+                                    #:cdb-share (CDB->share cdb)
+                                    #:optim-iter 1
+                                    #:prev-act-seq (dict-ref result 'act-seq)
+                                    #:prev-solution-iter (dict-ref result 'solution-iter)
+                                    #:prev-solution-log-u<T (dict-ref result 'solution-log-u<T)
+                                    #:problem-weight 1.
+                                    #:collect-gradients? #true))
+  (check-true (result-solved? result2))
+  (check-equal? (dict-ref result2 'rerooter-gradient-name)
+                (shm-flvector-name (rerooter-gradient-ref!)))
+  (check-equal? (dict-ref result2 'policy-gradient-name)
+                (shm-flvector-name (policy-gradient-ref!)))
   ;; Close cached worker-side CDB and gradients to prevent leaks in persistent sessions (e.g., DrRacket)
   (define w-cdb (cdb-ref!))
   (when w-cdb (close-CDB w-cdb))

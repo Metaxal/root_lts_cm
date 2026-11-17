@@ -61,8 +61,11 @@ limitations under the License.|#
 
 ;; Returns the list of the elements of l for which the corresponding index in train-dlist
 ;; is the last element of a bootstrap iteration.
-;; Assumes l and train-dlist have the same size (not checked).
 (define (filter-bootstrap-last l train-dlist)
+  (unless (= (length l) (length train-dlist))
+    (error 'filter-bootstrap-last
+           "Length mismatch: got ~a values for ~a train entries"
+           (length l) (length train-dlist)))
   (cond
     [(empty? train-dlist)
      '()]
@@ -70,8 +73,12 @@ limitations under the License.|#
      (define bootstrap-key
        ;; Find the key used for bootstrap-iteration
        (for/or ([key '(bootstrap bootstrap-iteration bootstrap-iter)])
-         (and (dict-ref (first train-dlist) key #f)
+         (and (dict-has-key? (first train-dlist) key)
               key)))
+     (unless bootstrap-key
+       (error 'filter-bootstrap-last
+              "No bootstrap iteration key found in train entry: ~v"
+              (first train-dlist)))
      (for/list ([u (in-list train-dlist)]
                 [v (in-list (rest train-dlist))]
                 [x (in-list l)]
@@ -195,10 +202,10 @@ limitations under the License.|#
 ;;; These functions can be used as keys to dict-ref* and friends.
 
 (define (batch-size d)
-  (dict-ref d 'n-pb-batch +nan.0))
+  (dict-ref d 'n-pb-batch))
 
 (define (batch-n-solved-now d)
-  (dict-ref d 'n-solved-now +nan.0))
+  (dict-ref d 'n-solved-now))
 
 (define (%batch-solved-now d)
   (* 100.
@@ -206,7 +213,7 @@ limitations under the License.|#
         (batch-size d))))
 
 (define (batch-max-visits d)
-  (dict-ref d 'max-visits +nan.0))
+  (dict-ref d 'max-visits))
 
 ;; Returns the subset of dl where `key` is paired with `value`
 (define (filter-key dl key value [=? equal?])
@@ -351,37 +358,26 @@ limitations under the License.|#
              (rerooter-n-params d))))
 
 (define (optim+extend-ms d)
-  (+ (dict-ref d 'optimize-pair-ms +nan.0)
-     ; 0 and not nan as optimize-pair may still be non-nan
-     (dict-ref d 'extend-CDB+pair-ms 0.)))
+  (+ (if (zero? (dict-ref d 'n-solved-now))
+         0.
+         (dict-ref d 'optimize-pair-ms))
+     (dict-ref d 'extend-CDB+pair-ms)))
 
 (define (search1+2-ms d)
-  (+ (dict-ref d 'search-ms  +nan.0)
-     (dict-ref d 'search2-ms +nan.0)))
+  (+ (dict-ref d 'search-ms)
+     (if (zero? (dict-ref d 'n-solved-now))
+         0.
+         (dict-ref d 'search2-ms))))
 
 (define (visits/ms d)
   (/ (visits-total d)
      1.
-     (dict-ref d 'search-ms  +nan.0)))
+     (dict-ref d 'search-ms)))
 
-(define n-problems-cache (make-hasheq))
-
-(define (make-pb-idx-end*bootstrap dl)
-  (define n-problems
-    (hash-ref!
-     n-problems-cache
-     dl
-     (λ ()
-       (or
-        (for/or ([d (in-list dl)]
-                 [d2 (in-list (if (empty? dl) '() (rest dl)))])
-          (and (= 2 (dict-ref d2 'bootstrap-iter))
-               (dict-ref d 'pb-idx-end)))
-        0))))
-  (define (pb-idx-end*bootstrap d)
-    (+ (* n-problems (- (dict-ref d 'bootstrap-iter) 1))
-       (dict-ref d 'pb-idx-end)))
-  pb-idx-end*bootstrap)
+(define (make-pb-idx-end*bootstrap _dl)
+  (λ (d)
+    (+ (* (dict-ref d 'n-total) (- (dict-ref d 'bootstrap-iter) 1))
+       (dict-ref d 'pb-idx-end))))
 
 ;======================;
 ;=== Plot utilities ===;
@@ -411,48 +407,51 @@ limitations under the License.|#
                   #:? [x-transform-label #f]
                   #:? [y-transform-label #f]
                   #:? [y-log-scale? #f])
+  (define (render out-file)
+    (parameterize ([plot-y-transform (if y-log-scale? log-transform (plot-y-transform))]
+                   [plot-y-ticks     (if y-log-scale? (log-ticks)   (plot-y-ticks))])
+      (plot
+       #:out-file out-file
+       ;; 'outside-xxx takes room from the plot area to draw the lengend.
+       ;; A better idea perhaps is to draw the legend in a separate window if it's too big
+       ;; and use 'no-legend.
+       #:legend-anchor #;'outside-right #;'outside-global-top 'bottom-right
+       #:x-min x-min #:x-max x-max
+       #:y-max y-max
+       #:width 800
+       #:x-label (if x-transform-label (format "~a (~a)" x-label x-transform-label) x-label)
+       #:y-label (if y-transform-label (format "~a (~a)" y-label y-transform-label) y-label)
+       (list
+        ;; Filter out empty dlists (such as test-only results) so as to keep default color ordering.
+        (for/list ([(name dlist) (in-dict (filter-not (λ (n.d) (empty? (cdr n.d))) name.dlists))]
+                   [i (in-naturals 1)])
+          (let ([x-key (if (equal? x-key make-pb-idx-end*bootstrap)
+                           (make-pb-idx-end*bootstrap dlist)
+                           x-key)])
+            (define xs (xs-transform (map (key-ref x-key) dlist)))
+            (define ys (ys-transform (map (key-ref y-key) dlist)))
+            (define raw-pts
+              (for/list ([x (in-list xs)]
+                         [y (in-list ys)])
+                (and (non-nan-real? x) (non-nan-real? y) (list x y))))
+            (define pts (filter values raw-pts))
+            (define boot-pts (filter values (filter-bootstrap-last raw-pts dlist)))
+            (list
+             (lines pts #:color i #:label (~a name))
+             (points boot-pts #:color i))))))))
   (λ (#:? [out-file #f])
-    (with-handlers ([exn:fail? (λ (e)
-                                 (define str
-                                   (string-append
-                                    (format "Error for x-key: ~a y-key: ~a : "
-                                            (key->string x-key) (key->string y-key))
-                                    (exn-message e)))
-                                 (displayln str (current-error-port))
-                                 (and (current-show-plot-errors?)
-                                      (make-object string-snip% str)))])
-      (parameterize ([plot-y-transform (if y-log-scale? log-transform (plot-y-transform))]
-                     [plot-y-ticks     (if y-log-scale? (log-ticks)   (plot-y-ticks))])
-        (plot
-         #:out-file out-file
-         ;; 'outside-xxx takes room from the plot area to draw the lengend.
-         ;; A better idea perhaps is to draw the legend in a separate window if it's too big
-         ;; and use 'no-legend.
-         #:legend-anchor #;'outside-right #;'outside-global-top 'bottom-right
-         #:x-min x-min #:x-max x-max
-         #:y-max y-max
-         #:width 800
-         #:x-label (if x-transform-label (format "~a (~a)" x-label x-transform-label) x-label)
-         #:y-label (if y-transform-label (format "~a (~a)" y-label y-transform-label) y-label)
-         (list
-          ;; Filter out empty dlists (such as test-only results) so as to keep default color ordering.
-          (for/list ([(name dlist) (in-dict (filter-not (λ (n.d) (empty? (cdr n.d))) name.dlists))]
-                     [i (in-naturals 1)])
-            (let ([x-key (if (equal? x-key make-pb-idx-end*bootstrap)
-                             (make-pb-idx-end*bootstrap dlist)
-                             x-key)])
-              (define xs (xs-transform (map (key-ref x-key) dlist)))
-              (define ys (ys-transform (map (key-ref y-key #f) dlist)))
-              (define pts
-                (for/list ([x (in-list xs)]
-                           [y (in-list ys)]
-                           #:when (and (non-nan-real? x) (non-nan-real? y)))
-                  (list x y)))
-              (list
-               (lines pts #:color i #:label (~a name))
-               (points
-                (filter-bootstrap-last pts dlist)
-                #:color i))))))))))
+    (if out-file
+        (render out-file)
+        (with-handlers ([exn:fail? (λ (e)
+                                     (define prefix
+                                       (format "Error for x-key: ~a y-key: ~a : "
+                                               (key->string x-key) (key->string y-key)))
+                                     (display (string-append prefix (exn->string e))
+                                              (current-error-port))
+                                     (and (current-show-plot-errors?)
+                                          (make-object string-snip%
+                                                       (string-append prefix (exn-message e)))))])
+          (render #f)))))
 
 ;===========;
 ;=== GUI ===;
@@ -534,6 +533,8 @@ limitations under the License.|#
   kmp)
 
 (define (find-log-file fname #:? [comparison-file #f])
+  (unless (path-string? fname)
+    (raise-argument-error 'find-log-file "path-string?" fname))
   (define comp-log-dir
     (if comparison-file
         (build-path (path-only (simple-form-path comparison-file)) 'up)
@@ -545,9 +546,9 @@ limitations under the License.|#
           [(and log-dir (file-exists? (build-path log-dir fname)))
            (build-path log-dir fname)]
           [else fname]))
-  (if (file-exists? f)
-      (path->string (simple-form-path f))
-      (path-string->string f)))
+  (unless (file-exists? f)
+    (error 'find-log-file "XP log file not found: ~a" f))
+  (path->string (simple-form-path f)))
 
 (define (comparison-file->log+labels comparison-file)
   (string->log-path+labels
@@ -577,15 +578,9 @@ limitations under the License.|#
       [(or "" (regexp "^ *#")) ; = commented out
        fs]
       [else
-       ;; Discard comments for now.
        (define-values (fname label) (string->fname+label s))
        (define f (find-log-file fname #:comparison-file comparison-file))
-       (cond
-         [(not (file-exists? f))
-          (log-analysis-warn! (format "Warning: xp log file not found (skipping): ~a" f))
-          fs]
-         [else
-          (cons (list f label) fs)])])))
+       (cons (list f label) fs)])))
 
 (define comparison-dir
   (let ([ld log-dir])
@@ -796,6 +791,16 @@ limitations under the License.|#
     (send txt insert content)
     snip)
 
+  (define (parse-optional-real str field-name)
+    (define s (string-trim str))
+    (cond
+      [(string=? s "") #f]
+      [else
+       (define n (string->number s))
+       (unless (and n (real? n) (not (nan? n)) (not (infinite? n)))
+         (error 'log-analysis "Invalid numeric value for ~a: ~v" field-name str))
+       n]))
+
   (define (bt-update-callback bt-or-ed ev)
     (send pb erase)
     (define placer (make-snip-placer pb))
@@ -835,8 +840,8 @@ limitations under the License.|#
                                   #:format-info?     (send cb-format-info get-value)
                                   #:moving-average?  (send cb-ema         get-value)
                                   #:main-x-key (string->symbol (send lb-x-key get-string-selection))
-                                  #:x-min (string->number (send tf-xmin get-value))
-                                  #:x-max (string->number (send tf-xmax get-value))))))))
+                                  #:x-min (parse-optional-real (send tf-xmin get-value) "x-min")
+                                  #:x-max (parse-optional-real (send tf-xmax get-value) "x-max")))))))
 
       (when (and (send cb-warnings get-value) (pair? warnings))
         (insert-snip placer
@@ -1286,12 +1291,16 @@ limitations under the License.|#
         (when (file-exists? f1) (delete-file f1))
         (when (file-exists? f2) (delete-file f2)))))
 
-  ;; Missing files route through `current-log-warning-handler` instead of stdout,
-  ;; and empty logs missing `(state . init)` emit a warning instead of crashing.
+  ;; Missing log files raise an immediate error instead of being silently dropped,
+  ;; while empty logs missing `(state . init)` emit a warning through `current-log-warning-handler`.
   (let ([f-empty (make-temporary-file "rkttmp~a.rktd")])
     (dynamic-wind
       void
       (λ ()
+        (check-exn
+         exn:fail?
+         (λ ()
+           (string->log-path+labels "/nonexistent/log-does-not-exist.rktd\n")))
         (define warnings '())
         (define stdout-str
           (parameterize ([current-log-warning-handler
@@ -1300,21 +1309,33 @@ limitations under the License.|#
               (λ ()
                 (define parsed
                   (string->log-path+labels
-                   (format "/nonexistent/log-does-not-exist.rktd\n~a # empty-log\n"
+                   (format "# /nonexistent/commented-out.rktd\n~a # empty-log\n"
                            (path->string f-empty))))
                 (check-equal? (length parsed) 1)
                 (analyze-logs parsed
                               #:plot-key-infos '()
                               #:test-key-infos '())))))
         (check-false (string-contains? stdout-str "Warning:"))
-        (check-equal? (length warnings) 2))
+        (check-equal? (length warnings) 1))
       (λ ()
         (when (file-exists? f-empty) (delete-file f-empty)))))
 
-  ;; `current-show-plot-errors?` controls whether failed plots return a `string-snip%` or `#f`.
-  (let ([bad-plot (plot-key (list (cons "run1" (list '((optim-iter . 1)))))
+  ;; `filter-bootstrap-last` enforces equal list lengths and aligns accurately across `#f`/`+nan.0`:
+  (check-exn exn:fail?
+             (λ () (filter-bootstrap-last '(a) '(((bootstrap-iter . 1)) ((bootstrap-iter . 2))))))
+  (check-equal?
+   (filter-bootstrap-last '(#f (2 10.0) (3 20.0))
+                          '(((bootstrap-iter . 1)) ((bootstrap-iter . 1)) ((bootstrap-iter . 2))))
+   '((2 10.0)))
+
+  ;; `plot-key` re-raises exceptions when `#:out-file` is given, while returning `string-snip%` / `#f` in GUI mode:
+  (let ([bad-plot (plot-key (list (cons "run1" (list '((optim-iter . 1) (bootstrap-iter . 1)))))
                             #:x-key 'optim-iter
-                            #:y-key (λ (d) (dict-ref d 'missing-key)))])
+                            #:y-key (λ (d) (dict-ref d 'missing-key)))]
+        [tmp-svg (make-temporary-file "bad-plot-~a.svg")])
+    (delete-file tmp-svg)
+    (check-exn exn:fail? (λ () (bad-plot #:out-file (path->string tmp-svg))))
+    (check-false (file-exists? tmp-svg))
     (define err-port (open-output-string))
     (parameterize ([current-error-port err-port]
                    [current-show-plot-errors? #true])

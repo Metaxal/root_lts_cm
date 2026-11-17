@@ -36,15 +36,21 @@ limitations under the License.|#
   (server-command-line #:more-globals (list *problems* *n-problems* *walk-max* *walk-min*))
   ; ————————————————————————————————————————————————————–––––––––––––––––––––––––––––––––––
 
-  (define-values (problems-file test-file)
+  (define generate
+    (domain-generate-random-problems-file the-domain #:dir problems-dir))
+  (define problems-file
+    (or (*problems*)
+        (call-with-random-seed
+         data-gen-seed
+         (λ ()
+           (generate #:n-problems (*n-problems*)
+                     #:walk-min (*walk-min*)
+                     #:walk-max (*walk-max*))))))
+  (define test-file
     (call-with-random-seed
-     data-gen-seed
+     (+ data-gen-seed 1)
      (λ ()
-       (define generate
-         (domain-generate-random-problems-file the-domain #:dir problems-dir))
-       (values
-        (or (*problems*) (generate #:n-problems (*n-problems*) #:walk-min (*walk-min*) #:walk-max (*walk-max*)))
-        (generate #:n-problems 1000 #:walk-min 900 #:walk-max 1000)))))
+       (generate #:n-problems 1000 #:walk-min 900 #:walk-max 1000))))
 
   (search-and-learn-server
    #:domain-file (build-path domains-dir "rubiks-cube")

@@ -106,6 +106,8 @@ limitations under the License.|#
     (set-lights-col0! lo col)))
 
 (define (action->row+col lo act)
+  (unless (and (exact-integer? act) (<= 0 act (- n-actions 1)))
+    (raise-argument-error 'action->row+col "integer in [0, 24]" act))
   (define-values (drow dcol) (quotient/remainder act window-width))
   (values (+ (lights-row0 lo) drow (- row-dist))
           (+ (lights-col0 lo) dcol (- col-dist))))
@@ -147,6 +149,11 @@ limitations under the License.|#
 (define (serial->lights s #:? [keep-pos? #false])
   (match s
     [(vector 'struct:lights bts n-rows n-cols n-on row0 col0)
+     (unless (and (bytes? bts)
+                  (exact-positive-integer? n-rows)
+                  (exact-positive-integer? n-cols)
+                  (= (bytes-length bts) (* n-rows n-cols)))
+       (error 'serial->lights "Invalid board bytes/dimensions in serialized lights: ~v" s))
      (lights/kw (board (bytes-copy bts) n-rows n-cols)
                 #:n-on n-on #:row0 (if keep-pos? row0 0) #:col0 (if keep-pos? col0 0))]
     [else

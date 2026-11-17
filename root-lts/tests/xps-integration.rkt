@@ -24,6 +24,7 @@ limitations under the License.|#
          racket/tcp
          (only-in "../from-lts-cm/misc.rkt" silent)
          (only-in "../domain.rkt" root-lts-dir)
+         (only-in "../relocate-log.rkt" relocate-log-file!)
          (only-in "../search-and-learn-server.rkt" resolve-log-path)
          "../xp-base.rkt"
          "../domains/tsp/main.rkt"
@@ -54,14 +55,11 @@ limitations under the License.|#
   (values ok? (get-output-string out) (get-output-string err)))
 
 (module+ test
-  ;; 0. Path relocation tests for search-and-learn-server.rkt
+  ;; 0. Strict path validation tests for search-and-learn-server.rkt
   (let ()
     (check-false (resolve-log-path #f))
-    (check-equal? (resolve-log-path "") "")
-    (parameterize ([current-error-port (open-output-nowhere)])
-      (check-equal?
-       (resolve-log-path "/home/alice/root-lts/root-lts/domains/sokoban/main.rkt")
-       (simple-form-path (build-path root-lts-dir "domains/sokoban/main.rkt")))))
+    (check-exn exn:fail:contract? (λ () (resolve-log-path "")))
+    (check-exn exn:fail:contract? (λ () (resolve-log-path 42))))
 
   ;; 0a. Unit & local-HTTP download tests for xps/tsp.rkt
   (let ()
@@ -185,19 +183,39 @@ limitations under the License.|#
         (define entries (file->list log-path))
         (check-equal? (dict-ref (last entries) 'state) 'test)
 
-        ;; Simulate moving the log from `/home/alice/root-lts/root-lts/...` to this machine
+        ;; Simulate moving the log from `/home/alice/root-lts/root-lts/...` & `/other/xp_results/...`
+        (define foreign-log (build-path out-dir "logs" "polo-foreign.rktd"))
         (define relocated-log (build-path out-dir "logs" "polo-relocated.rktd"))
         (define rewritten
           (for/list ([entry (in-list entries)])
             (if (dict-has-key? entry 'info)
                 (dict-set entry 'info
-                          (dict-set (dict-ref entry 'info)
-                                    'domain-file
-                                    "/home/alice/root-lts/root-lts/domains/po-lights-out/main.rkt"))
+                          (dict-set* (dict-ref entry 'info)
+                                     'domain-file "/home/alice/root-lts/root-lts/domains/po-lights-out/main.rkt"
+                                     'cdb-out     "/other/host/xp_results/cdbs/polo-e2e.cdb"))
                 entry)))
-        (with-output-to-file relocated-log
+        (with-output-to-file foreign-log
           #:exists 'replace
           (λ () (for-each writeln rewritten)))
+        ;; Unconverted foreign log must fail fast instead of guessing paths:
+        (define-values (unrel-ok? _unrel-out unrel-err)
+          (run-xp "polo19.rkt"
+                  "--output-dir" (path->string out-dir)
+                  "--log-file-prefix" "polo-unrelocated"
+                  "--board-size" "3"
+                  "--test" (path->string train-pb-path)
+                  "--log" (path->string foreign-log)
+                  "--cdb" (path->string cdb-path)
+                  "--max-visits-test" "20"
+                  "--n-workers" "2"))
+        (check-false unrel-ok?)
+        (check-regexp-match #rx"relocate-log" unrel-err)
+        ;; Explicit conversion via relocate-log-file! fixes both domain-file and cdb-out:
+        (relocate-log-file! #:in-file foreign-log
+                            #:out-file relocated-log
+                            #:overwrite? #false
+                            #:target-root-lts-dir root-lts-dir
+                            #:target-xp-dir out-dir)
         (define-values (tf-ok? tf-out tf-err)
           (run-xp "polo19.rkt"
                   "--output-dir" (path->string out-dir)
@@ -205,7 +223,6 @@ limitations under the License.|#
                   "--board-size" "3"
                   "--test" (path->string train-pb-path)
                   "--log" (path->string relocated-log)
-                  "--cdb" (path->string cdb-path)
                   "--max-visits-test" "20"
                   "--n-workers" "2"))
         (unless tf-ok? (error 'xps-integration "polo19 --log failed:\n~a\n~a" tf-out tf-err)))
