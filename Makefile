@@ -25,7 +25,7 @@ all: build
 clib:
 	$(MAKE) -C root-lts/clib
 
-build:
+build: clib
 	raco setup --no-docs -j $(RACO_JOBS) --pkgs $(PKGS)
 
 install:
@@ -35,9 +35,7 @@ install:
 
 link: install
 
-update:
-	@mkdir -p "$(TMP_DIR)"
-	TMPDIR="$(TMP_DIR)" raco pkg update --batch --auto --no-docs -j $(RACO_JOBS) $(PKG_DIRS)
+update: install
 
 unlink:
 	raco pkg remove --batch --force $(PKGS) || true
