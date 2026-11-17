@@ -87,6 +87,29 @@ limitations under the License.|#
 ;=== Files and Paths ===;
 ;=======================;
 
+(define (existing-file? f)
+  (and (path-string? f) (file-exists? f)))
+
+(define (false-or-existing-file? f)
+  (or (not f) (existing-file? f)))
+
+(module+ test
+  (let ([tmp (make-temporary-file "misc-file-test-~a")])
+    (dynamic-wind
+      void
+      (λ ()
+        (check-true (existing-file? tmp))
+        (check-true (existing-file? (path->string tmp)))
+        (check-false (existing-file? #f))
+        (check-false (existing-file? 42))
+        (check-true (false-or-existing-file? #f))
+        (check-true (false-or-existing-file? tmp))
+        (check-false (false-or-existing-file? 42)))
+      (λ ()
+        (when (file-exists? tmp) (delete-file tmp))))
+    (check-false (existing-file? tmp))
+    (check-false (false-or-existing-file? tmp))))
+
 ;; Like `write-to-file`, but `thunk` is not called if the data cannot be written to file.
 ;; exists: (or/c 'error 'append 'truncate 'replace 'truncate/replace 'skip)
 ;; If `'skip`, no error is produced and the file is not modified.

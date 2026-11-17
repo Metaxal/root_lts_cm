@@ -71,8 +71,8 @@ when starting from a uniform policy. Here we train with a budget of 500,000 node
   (*max-visits* 500000)
   (*collect-contexts* (id->symbol collect-contexts))
 
-  (define-global *problems* #f "File containing the training set" file-exists? values)
-  (define-global *test* #f "File containing the test set" file-exists? values)
+  (define-global *problems* #f "File containing the training set" false-or-existing-file? values)
+  (define-global *test* #f "File containing the test set" false-or-existing-file? values)
 
   ; ———————————————————————————————————————————————————————————
   (server-command-line #:more-globals (list *problems* *test*))

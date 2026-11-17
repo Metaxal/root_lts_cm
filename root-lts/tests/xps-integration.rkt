@@ -182,6 +182,30 @@ limitations under the License.|#
         (check-true (file-exists? cdb-path))
         (define entries (file->list log-path))
         (check-equal? (dict-ref (last entries) 'state) 'test)
+        (check-equal? (dict-ref (dict-ref (first entries) 'info) 'policy-η0) 2.0)
+
+        ;; Verify --algo lts-no-pruning defaults policy-η0 to 8.0:
+        (define-values (lts-ok? lts-out lts-err)
+          (run-xp "polo19.rkt"
+                  "--output-dir" (path->string out-dir)
+                  "--log-file-prefix" "polo-lts-e2e"
+                  "--no-save-cdb"
+                  "--algo" "lts-no-pruning"
+                  "--board-size" "3"
+                  "--problems" (path->string train-pb-path)
+                  "--test" (path->string train-pb-path)
+                  "--batch-size" "2"
+                  "--bootstrap-iterations" "1"
+                  "--test-after-bootstrap-iteration" "1"
+                  "--max-visits" "40"
+                  "--max-visits-test" "40"
+                  "--n-workers" "2"))
+        (unless lts-ok? (error 'xps-integration "polo19 --algo lts-no-pruning failed:\n~a\n~a" lts-out lts-err))
+        (define lts-entries (file->list (build-path out-dir "logs" "polo-lts-e2e.rktd")))
+        (define lts-info (dict-ref (first lts-entries) 'info))
+        (check-true (dict-ref lts-info 'lts?))
+        (check-equal? (dict-ref lts-info 'policy-η0) 8.0)
+        (check-equal? (dict-ref lts-info '*policy-η0*) 8.0)
 
         ;; Simulate moving the log from `/home/alice/root-lts/root-lts/...` & `/other/xp_results/...`
         (define foreign-log (build-path out-dir "logs" "polo-foreign.rktd"))

@@ -31,6 +31,7 @@ limitations under the License.|#
          "rubiks-revenge.rkt"
          "pict.rkt"
          "result-viz.rkt"
+         (only-in "../../misc.rkt" false-or-existing-file?)
          define2)
 
 (provide (all-defined-out))
@@ -439,12 +440,12 @@ limitations under the License.|#
   (define-global:natural0 *max-display* 1000 "maximum number of algorithms displayed in the list box at once")
   (define-global:category *preset* 'noteworthy '(universal noteworthy)
     "Preset algorithm catalog to display when neither --act-seqs nor --test-results is given")
-  (define-global *act-seqs* #f "File containing the action sequences to analyze" (λ (f) (or (not f) (file-exists? f))) values)
+  (define-global *act-seqs* #f "File containing the action sequences to analyze" false-or-existing-file? values)
 
   ;; Example usage with test results:
   ;;   racket -l- root-lts/xps/rubiks-revenge --log <log.rktd> --save-results results.rktd
   ;;   racket -l- root-lts/domains/rubiks-revenge/algorithm-navigator --test-results results.rktd --min-occs 100
-  (define-global *test-results* #f "File containing result dictionaries" (λ (f) (or (not f) (file-exists? f))) values)
+  (define-global *test-results* #f "File containing result dictionaries" false-or-existing-file? values)
 
   (void (globals->command-line #:globals (list *max-period* *min-length* *max-length* *min-occs* *max-display* *preset* *act-seqs* *test-results*)))
 

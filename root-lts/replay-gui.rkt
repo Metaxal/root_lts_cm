@@ -29,6 +29,7 @@ limitations under the License.|#
          "root-lts.rkt"
          "gui/pict.rkt"
          "gui/result-viz.rkt"
+         (only-in "misc.rkt" existing-file? false-or-existing-file?)
          global
          define2
          (only-in "search-and-learn-server.rkt"
@@ -444,7 +445,7 @@ limitations under the License.|#
 (define (hp-dict->gui-domain hp-dict)
   (define raw-domain-file (dict-ref hp-dict 'domain-file))
   (define domain-file (resolve-domain-file raw-domain-file))
-  (unless (and domain-file (file-exists? domain-file))
+  (unless (existing-file? domain-file)
     (error 'replay-gui "domain-file not found: ~v" raw-domain-file))
   (dynamic-require-gui-domain (path-only domain-file)))
 
@@ -641,7 +642,7 @@ limitations under the License.|#
              (loop (if (empty? idxs) '() (rest idxs)))]))))))
 
 (module+ main
-  (define-global *cdb* #f "CDB file. Use the one in the log file by default." file-exists? values)
+  (define-global *cdb* #f "CDB file. Use the one in the log file by default." false-or-existing-file? values)
   (define-global:boolean *solve?* #true "Try to solve the given problems?")
   (define-global:boolean *actions?* #true "Display (terminal) the sequence of actions found?")
   (define-global:boolean *result?* #false "Display (terminal) the whole result dictionary?")
@@ -651,7 +652,7 @@ limitations under the License.|#
     (λ (l) (and (list? l) (andmap number? l)))
     (λ (s) (with-input-from-string (string-append "(" s ")") read)))
   (define-global *problems* #f "Problems to look at (default: test problems of log file)"
-    file-exists?
+    false-or-existing-file?
     values)
 
   ;; Pre-load test defaults from --log or --test-from before parsing CLI flags so any flag can override them.
@@ -703,14 +704,14 @@ limitations under the License.|#
   (unless problems-file
     (error 'replay-gui "No test problems file found in log and none specified with --problems"))
   (define resolved-pb-file (resolve-log-path problems-file))
-  (unless (and resolved-pb-file (file-exists? resolved-pb-file))
+  (unless (existing-file? resolved-pb-file)
     (error 'replay-gui "Test problems file does not exist: ~v" problems-file))
   (define problems (file->value resolved-pb-file))
   (define cdb-file (or (*cdb*) (if test-only? cdb-in cdb-out)))
   (unless cdb-file
     (error 'replay-gui "No CDB file recorded in log and none specified with --cdb"))
   (define resolved-cdb-file (resolve-log-path cdb-file))
-  (unless (and resolved-cdb-file (file-exists? resolved-cdb-file))
+  (unless (existing-file? resolved-cdb-file)
     (error 'replay-gui "CDB file does not exist: ~v. Specify an existing CDB with --cdb <file>." cdb-file))
 
   (replay-loop #:cdb-file resolved-cdb-file

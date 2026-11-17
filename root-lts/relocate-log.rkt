@@ -35,6 +35,7 @@ limitations under the License.|#
          racket/path
          "assoc-logger.rkt"
          "domain.rkt"
+         (only-in "misc.rkt" existing-file?)
          "xp-base.rkt"
          define2)
 
@@ -169,7 +170,7 @@ limitations under the License.|#
                             #:! overwrite?
                             #:! target-root-lts-dir
                             #:! target-xp-dir)
-  (unless (and (path-string? in-file) (file-exists? in-file))
+  (unless (existing-file? in-file)
     (error 'relocate-log-file! "Input log file does not exist: ~v" in-file))
   (unless (path-string? out-file)
     (raise-argument-error 'relocate-log-file! "path-string?" out-file))

@@ -29,10 +29,10 @@ limitations under the License.|#
 (define-global:natural0 *walk-min* 3 "Walk min")
 (define-global:natural0 *walk-max* 1000 "Walk max")
 (define-global:natural0 *n-problems* 50000 "Number of problems")
-(define-global *problems* #f "File containing the training set" file-exists? values)
+(define-global *problems* #f "File containing the training set" false-or-existing-file? values)
 (define (get-test-orig pdir) ; Original test file
   (ensure-lts-cm-data-file pdir "stp" "puzzles-test-1000.rktd"))
-(define-global *test* #f "File containing test problems" file-exists? values '("--test-problems"))
+(define-global *test* #f "File containing test problems" false-or-existing-file? values '("--test-problems"))
 
 (define (start)
 

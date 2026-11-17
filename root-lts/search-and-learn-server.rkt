@@ -48,10 +48,10 @@ limitations under the License.|#
 (define prev-globals (get-globals))
 
 (define-global:string *comments* "" "Ignored — use this field to store comments")
-(define-global *cdb* #f "Path to input CDB (read only)" file-exists? values)
+(define-global *cdb* #f "Path to input CDB (read only)" false-or-existing-file? values)
 (define-global *test-from* #f
   "Initialize test-only mode and all defaults from a .rktd log file (can still be overridden by CLI flags)"
-  file-exists?
+  false-or-existing-file?
   values
   '("--log"))
 (define-global:boolean *save-cdb?* #true "Save the learnt CDBs? (different from input CDBs). Requires an output directory to be set (see --output-dir or ROOT_LTS_OUTPUT_DIR).")
@@ -63,11 +63,12 @@ limitations under the License.|#
 (define-global:boolean *test-only?* #false "Test only?")
 (define-global *save-results* #false '("File path where to save (by appending) the test results. Requires --test-only."
                                        "On unix, saving to /dev/tty prints to screen.")
-  (λ (f) (cond [(file-exists? f)
+  (λ (f) (cond [(not f) #true]
+               [(existing-file? f)
                 (printf "Warning: File ~a already exists. Results will be appended. Are you sure? [y/n]: " f)
                 (define res (read-line))
                 (string=? res "y")]
-               [else #true]))
+               [else (path-string? f)]))
   values)
 (define-global:natural1 *bootstrap-iterations* 3 "Number of bootstrap iterations")
 (define-global:natural1 *test-after-bootstrap-iteration* 1 "Bootstrap iteration number after which to start testing")
@@ -79,15 +80,19 @@ limitations under the License.|#
 (define-global:real *visits-slack-factor-test* 1. "Search for this factor longer for shorter solutions during testing" '("--slack-test"))
 (define-global *log-file* #false
   "File where to log information"
-  (λ (str) (not (file-exists? str)))
+  (λ (str) (or (not str) (and (path-string? str) (not (file-exists? str)))))
   values)
+(define default-root-lts-policy-η0 2.)
+(define default-lts-policy-η0 8.)
+(define policy-η0-cli-flags '("--policy-η0" "--policy-eta0" "--πη"))
+
 (define-global:real *rerooter-η0* 1.
   '("Rerooter base learning rate."
     "Will be scaled by 1/n-mutex-sets."
     "Note: to learn only the policy, setting rerooter-η0=0 is incorrect. Use --lts instead.")
   '("--rerooter-eta0" "--wη"))
-(define-global:real *policy-η0* 2.
-  '("Policy base learning rate."
+(define-global:real *policy-η0* default-root-lts-policy-η0
+  '("Policy base learning rate (defaults to 8.0 when --lts is enabled)."
     "Will be scaled by 1/n-mutex-sets."
     "Note: To learn the rerooter only, set --policy-η0 0.")
   '("--policy-eta0" "--πη"))
@@ -134,9 +139,15 @@ limitations under the License.|#
 (define root-lts-globals root-lts-globals-init)
 (*timev?* #false)
 
-;; Tracks whether --βw-depth-init / --βw-depth / --wγ or --rerooter-η0 / --wη was explicitly passed on the CLI.
+;; Tracks whether --βw-depth-init / --βw-depth / --wγ, --rerooter-η0 / --wη, or --policy-η0 / --πη
+;; was explicitly passed on the CLI.
 (define cli-βw-depth-set? #false)
 (define cli-rerooter-η0-set? #false)
+(define cli-policy-η0-set? #false)
+
+(define (apply-lts-default-policy-η0!)
+  (when (and (*lts?*) (not cli-policy-η0-set?))
+    (*policy-η0* default-lts-policy-η0)))
 
 ;=============;
 ;=== Utils ===;
@@ -225,7 +236,7 @@ limitations under the License.|#
     (if (dict-ref test-hps 'test-only?)
         (dict-ref test-hps 'cdb-in)
         (dict-ref test-hps 'cdb-out)))
-  (when (and cdb-file (file-exists? cdb-file))
+  (when (existing-file? cdb-file)
     (*cdb* (if (path? cdb-file) (path->string cdb-file) cdb-file))))
 
 (define (cli-flag-value flag-names [argv (current-command-line-arguments)])
@@ -347,12 +358,11 @@ limitations under the License.|#
     (printf "\nFollow progress:\nracket -l- root-lts/log-analysis ~v\n\n"
             (path->string (simple-form-path log-file))))
 
-  (when (and test-file (not (and (path-string? test-file) (file-exists? test-file))))
+  (unless (false-or-existing-file? test-file)
     (error 'search-and-learn-server "Test problems file does not exist: ~v" test-file))
   (when (and test-only? (not test-file))
     (error 'search-and-learn-server "test-only? is #true, but no test problems file was provided"))
-  (when (and (not test-only?)
-             (not (and (path-string? problems-file) (file-exists? problems-file))))
+  (when (and (not test-only?) (not (existing-file? problems-file)))
     (error 'search-and-learn-server "Training problems file does not exist: ~v" problems-file))
 
   (define test-problems
@@ -611,10 +621,12 @@ limitations under the License.|#
     (error 'server-command-line "Cannot enable both --pruning and --soft-pruning"))
   (set! cli-βw-depth-set? (cli-has-flag? '("--βw-depth-init" "--beta-w-depth-init" "--βw-depth" "--wγ") argv))
   (set! cli-rerooter-η0-set? (cli-has-flag? '("--rerooter-η0" "--rerooter-eta0" "--wη") argv))
+  (set! cli-policy-η0-set? (cli-has-flag? policy-η0-cli-flags argv))
   (define rst (globals->command-line #:globals root-lts-globals #:argv argv))
   (assert (empty? rst))
   (when test-from-file
     (assert (*cdb*)))
+  (apply-lts-default-policy-η0!)
   (cond
     [(and (*soft-pruning?*) (not (cli-has-flag? '("--pruning") argv)))
      (*pruning?* #false)]
@@ -630,6 +642,27 @@ limitations under the License.|#
     (server-command-line #:argv #("--soft-pruning"))
     (check-true (*soft-pruning?*))
     (check-false (*pruning?*)))
+  (with-globals ([*lts?* #false]
+                 [*policy-η0* default-root-lts-policy-η0])
+    (server-command-line #:argv #())
+    (check-false (*lts?*))
+    (check-equal? (*policy-η0*) 2.0))
+  (with-globals ([*lts?* #false]
+                 [*policy-η0* default-root-lts-policy-η0])
+    (server-command-line #:argv #("--lts"))
+    (check-true (*lts?*))
+    (check-equal? (*policy-η0*) 8.0))
+  (with-globals ([*lts?* #false]
+                 [*policy-η0* default-root-lts-policy-η0])
+    (server-command-line #:argv #("--lts-rerooter"))
+    (check-true (*lts?*))
+    (check-equal? (*policy-η0*) 8.0))
+  (for ([flag (in-list '("--policy-η0" "--policy-eta0" "--πη"))])
+    (with-globals ([*lts?* #false]
+                   [*policy-η0* default-root-lts-policy-η0])
+      (server-command-line #:argv (vector "--lts" flag "3.5"))
+      (check-true (*lts?*))
+      (check-equal? (*policy-η0*) 3.5)))
   (with-globals ([*pruning?* #true]
                  [*soft-pruning?* #false])
     (check-exn exn:fail?

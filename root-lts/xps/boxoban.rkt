@@ -17,6 +17,7 @@ limitations under the License.|#
          racket/list
          racket/path
          "../search-and-learn-server.rkt"
+         (only-in "../misc.rkt" existing-file?)
          "../xp-base.rkt"
          "../from-lts-cm/data.rkt"
          global)
@@ -54,8 +55,7 @@ limitations under the License.|#
 (define all-categories (append train-categories test-categories))
 
 (define ((file-or-category? categories) x)
-  (if (path-string? x)
-      (file-exists? x)
+  (or (existing-file? x)
       (and (memv x categories) #true)))
 
 (define (parse-file-or-category str)
@@ -79,7 +79,7 @@ limitations under the License.|#
     [(50k 50000) (sokoban-data-file "sokoban_50000.rktd")]
     [(medium-all) (get-medium-all-file)]
     [else
-     (if (and (path-string? train) (file-exists? train))
+     (if (existing-file? train)
          train
          (error 'get-training-file "unknown or missing training file: ~a" train))]))
 
@@ -94,7 +94,7 @@ limitations under the License.|#
     [(boxoban)      (sokoban-data-file "sokoban_test_1000.rktd")]
     [(boxoban-hard) (sokoban-data-file "sokoban_hard.rktd")]
     [else
-     (if (and (path-string? test) (file-exists? test))
+     (if (existing-file? test)
          test
          (error 'get-test-file "unknown or missing test file: ~a" test))]))
 

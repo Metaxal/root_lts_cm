@@ -17,7 +17,7 @@ limitations under the License.|#
          "../search-and-learn-server.rkt"
          "../domains/rubiks-revenge/main.rkt"
          "../domain.rkt"
-         (only-in "../misc.rkt" id->symbol call-with-random-seed)
+         (only-in "../misc.rkt" id->symbol call-with-random-seed false-or-existing-file?)
          "../xp-base.rkt"
          global)
 
@@ -30,8 +30,8 @@ limitations under the License.|#
 (*test-after-bootstrap-iteration* 2)
 (*collect-contexts* (id->symbol ctx-all-pairs)) ; see also rubiks-revenge-prime-offsets.rkt
 
-(define-global *problems* #f "File containing the problems" file-exists? values)
-(define-global *test* #f "File containing test problems" file-exists? values '("--test-problems"))
+(define-global *problems* #f "File containing the problems" false-or-existing-file? values)
+(define-global *test* #f "File containing test problems" false-or-existing-file? values '("--test-problems"))
 (define-global:natural0 *walk-min* 5 "Walk min")
 (define-global:natural0 *walk-max* 25 "Walk max")
 (define-global:natural0 *n-problems* 1000000 "Number of problems")

@@ -54,8 +54,8 @@ limitations under the License.|#
     (λ (s) (and (assq s polo19-algo-presets) #true))
     string->symbol
     '("--algorithm"))
-  (define-global *problems* #f "File containing the problems" file-exists? values)
-  (define-global *test* #f "File containing test problems" file-exists? values '("--test-problems"))
+  (define-global *problems* #f "File containing the problems" false-or-existing-file? values)
+  (define-global *test* #f "File containing test problems" false-or-existing-file? values '("--test-problems"))
   (define-global:natural0 *walk-min* 5 "Walk min")
   (define-global:natural0 *walk-max* 500 "Walk max")
   (define-global:natural0 *n-problems* 100000 "Number of problems")
@@ -76,7 +76,8 @@ limitations under the License.|#
           (error 'polo19 "Unknown --algo preset: ~v" (*algo*))))
     (*lts?* lts?)
     (*pruning?* pruning?)
-    (*soft-pruning?* soft-pruning?))
+    (*soft-pruning?* soft-pruning?)
+    (apply-lts-default-policy-η0!))
 
   (define sz (*board-size*))
   (define gen-domain

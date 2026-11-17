@@ -25,7 +25,7 @@ limitations under the License.|#
 
 (*collect-contexts* 'ctx-all-pairs)
 
-(define-global *problems* #f "Training set file" file-exists? values)
+(define-global *problems* #f "Training set file" false-or-existing-file? values)
 (define-global:natural0 *walk-min* 5 "walk-min")
 (define-global:natural0 *walk-max* 40 "walk-max")
 (define-global:natural0 *n-problems* 100000 "number of training problems")

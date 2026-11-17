@@ -14,13 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.|#
 
 (require "../search-and-learn-server.rkt"
+         (only-in "../misc.rkt" false-or-existing-file?)
          "../xp-base.rkt"
          "../from-lts-cm/data.rkt")
 
 (module+ main
   (require global)
-  (define-global *problems* #f "Training set file" file-exists? values)
-  (define-global *test* #f "Test set file" file-exists? values)
+  (define-global *problems* #f "Training set file" false-or-existing-file? values)
+  (define-global *test* #f "Test set file" false-or-existing-file? values)
 
   ; ————————————————————————————————————————————————————
   (server-command-line #:more-globals (list *problems* *test*))
