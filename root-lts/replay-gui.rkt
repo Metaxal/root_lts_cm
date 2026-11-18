@@ -90,15 +90,34 @@ limitations under the License.|#
   (let ()
     (define dom (domain/kw #:n-actions 2 #:state? any/c #:transition (λ (s a) s) #:solved? (λ (s) #f)))
     (define mock-dom (gui-domain/kw dom #:label "test" #:state->pict (λ (s) (blank)) #:action-codes '(a b)))
-    (define mock-predictor (λ (state nd) (values (flvector 0.5 0.5) -2.0)))
+    (define observed-state #f)
+    (define observed-parent-state #f)
+    (define observed-act #f)
+    (define observed-depth #f)
+    (define mock-predictor
+      (λ (state nd)
+        (set! observed-state state)
+        (set! observed-parent-state (node-parent-state nd))
+        (set! observed-act (node-act nd))
+        (set! observed-depth (node-depth nd))
+        (values (flvector 0.5 0.5) -2.0)))
     (define s->p (make-stack->pict #:gui-domain mock-dom #:predictor mock-predictor))
-    (check-pred pict? (s->p (list (stack-elt 'state 0))))
+    (check-pred pict? (s->p (list (stack-elt 's0 #f))))
+    (check-equal? observed-state 's0)
+    (check-equal? observed-parent-state 's0)
+    (check-equal? observed-act #f)
+    (check-equal? observed-depth 0)
+    (check-pred pict? (s->p (list (stack-elt 's1 1) (stack-elt 's0 #f))))
+    (check-equal? observed-state 's1)
+    (check-equal? observed-parent-state 's0)
+    (check-equal? observed-act 1)
+    (check-equal? observed-depth 1)
     (define s->p2 (make-stack->pict #:gui-domain mock-dom #:predictor mock-predictor
                                     #:avg-vt 0.05 #:max-vt 0.1))
-    (check-pred pict? (s->p2 (list (stack-elt 'state 0))))
+    (check-pred pict? (s->p2 (list (stack-elt 's0 #f))))
     (with-globals ([*p-acts?* #t])
-      (check-pred pict? (s->p (list (stack-elt 'state 0)) 1))
-      (check-pred pict? (s->p2 (list (stack-elt 'state 0)) 1)))))
+      (check-pred pict? (s->p (list (stack-elt 's0 #f)) 1))
+      (check-pred pict? (s->p2 (list (stack-elt 's1 1) (stack-elt 's0 #f)) 1)))))
 
 ;; The stack is a list of stack-elt. The first elt is the latest.
 (struct stack-elt (state last-action) #:prefab)
@@ -377,6 +396,10 @@ limitations under the License.|#
   (λ (stack [chosen-act #f])
     (match-define (stack-elt state last-act) (first stack))
     (define depth (- (length stack) 1))
+    (define parent-state
+      (if (= depth 0)
+          state
+          (stack-elt-state (second stack))))
     (define step
       (cond
         [(= depth 0) 1]
@@ -387,7 +410,12 @@ limitations under the License.|#
             (- depth (fxvector-length step-seq)))]
         [else (+ depth 1)]))
     (define-values (vp-acts log-ut)
-      (predictor state (make-mock-node #:state state #:last-action last-act #:depth depth #:step step)))
+      (predictor state
+                 (make-mock-node #:state state
+                                 #:parent-state parent-state
+                                 #:last-action last-act
+                                 #:depth depth
+                                 #:step step)))
     (define vt (if (= depth 0) 1.0 (flsigmoid (exact->inexact log-ut))))
     (define p-acts (sequence->list vp-acts))
     (define n-cols (length p-acts))

@@ -134,9 +134,14 @@ limitations under the License.|#
    #:raw-vt #f
    #:v<t #f))
 
-;; Not used by the search, but useful for replaying for example
-(define (make-mock-node #:state state #:? [last-action #f] #:? [depth 0] #:? [step 1])
-  (node/kw #:parent-state state
+;; Not used by the search, but useful for replaying for example.
+;; Note: `node` stores `parent-state` (the state before `last-action`, equal to `state` at depth 0).
+(define (make-mock-node #:state state
+                        #:? [parent-state state]
+                        #:? [last-action #f]
+                        #:? [depth 0]
+                        #:? [step 1])
+  (node/kw #:parent-state parent-state
            #:depth depth
            #:act last-action
            #:cfs empty-cfs
