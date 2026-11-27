@@ -15,10 +15,12 @@ limitations under the License.|#
 
 (require "../search-and-learn-server.rkt"
          "../domains/stp/main.rkt"
+         "../domains/stp/deepcubea-data.rkt"
          "../domain.rkt"
          "../misc.rkt"
          "../xp-base.rkt"
          "../from-lts-cm/data.rkt"
+         define2
          global)
 
 (provide (all-defined-out))
@@ -32,7 +34,33 @@ limitations under the License.|#
 (define-global *problems* #f "File containing the training set" false-or-existing-file? values)
 (define (get-test-orig pdir) ; Original test file
   (ensure-lts-cm-data-file pdir "stp" "puzzles-test-1000.rktd"))
-(define-global *test* #f "File containing test problems" false-or-existing-file? values '("--test-problems"))
+
+(define deepcubea-test-presets
+  '(("deepcubea"    . all)
+    ("deepcubea200" . 200)
+    ("deepcubea500" . 500)))
+
+(define (stp-test-spec? v)
+  (or (false-or-existing-file? v)
+      (and (assoc v deepcubea-test-presets) #t)))
+
+(define-global *test* #f
+  "File containing test problems, or preset: deepcubea / deepcubea200 / deepcubea500 (sizes 4..7)"
+  stp-test-spec? values '("--test-problems"))
+
+(define (resolve-stp-test-file #:! spec #:! size #:! pdir)
+  (define preset (assoc spec deepcubea-test-presets))
+  (cond
+    [preset
+     (ensure-deepcubea-stp-test-file pdir #:size size #:n-problems (cdr preset))]
+    [spec spec]
+    [(= size 5)
+     (get-test-orig pdir)]
+    [else
+     (call-with-random-seed
+      (+ data-gen-seed 1)
+      (λ ()
+        (generate-test-file #:size size #:n-problems 1000 #:dir pdir)))]))
 
 (define (start)
 
@@ -58,18 +86,47 @@ limitations under the License.|#
   (define test-file
     (and (or (*test-only?*)
              (<= (*test-after-bootstrap-iteration*) (*bootstrap-iterations*)))
-         (or (*test*)
-             (and (= (*size*) 5)
-                  (get-test-orig pdir))
-             (call-with-random-seed
-              (+ data-gen-seed 1)
-              (λ ()
-                (generate-test-file #:size (*size*) #:n-problems 1000 #:dir pdir))))))
+         (resolve-stp-test-file #:spec (*test*) #:size (*size*) #:pdir pdir)))
 
   (search-and-learn-server
    #:domain-file (build-path domains-dir "stp")
    #:problems-file problems-file
    #:test-file test-file))
+
+(module+ test
+  (require rackunit
+           racket/file)
+
+  (check-true (stp-test-spec? #f))
+  (check-true (stp-test-spec? "deepcubea"))
+  (check-true (stp-test-spec? "deepcubea200"))
+  (check-true (stp-test-spec? "deepcubea500"))
+  (check-false (stp-test-spec? "deepcubea123"))
+
+  ;; Unsupported size and count > dataset size (puzzle24 has 496) raise errors.
+  (check-exn #rx"No DeepCubeA STP test set"
+             (λ () (resolve-stp-test-file #:spec "deepcubea200" #:size 8 #:pdir "/tmp")))
+  (check-exn #rx"has 496 test problems"
+             (λ () (resolve-stp-test-file #:spec "deepcubea500" #:size 5 #:pdir "/tmp")))
+
+  (define tmp-dir (make-temporary-directory "root-lts-stp-preset-test-~a"))
+  (dynamic-wind
+    void
+    (λ ()
+      (define cached-5x5 (build-path tmp-dir "stp5x5-deepcubea-test-496.rktd"))
+      (define cached-6x6 (build-path tmp-dir "stp6x6-deepcubea-test-200.rktd"))
+      (define cached-7x7 (build-path tmp-dir "stp7x7-deepcubea-test-500.rktd"))
+      (for ([p (in-list (list cached-5x5 cached-6x6 cached-7x7))])
+        (write-to-file '() p #:exists 'truncate/replace))
+      (check-true (stp-test-spec? (path->string cached-6x6)))
+      (check-equal? (resolve-stp-test-file #:spec "deepcubea" #:size 5 #:pdir tmp-dir)
+                    cached-5x5)
+      (check-equal? (resolve-stp-test-file #:spec "deepcubea200" #:size 6 #:pdir tmp-dir)
+                    cached-6x6)
+      (check-equal? (resolve-stp-test-file #:spec "deepcubea500" #:size 7 #:pdir tmp-dir)
+                    cached-7x7))
+    (λ ()
+      (delete-directory/files tmp-dir #:must-exist? #f))))
 
 (module+ main
   (start))

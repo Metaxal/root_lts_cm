@@ -91,6 +91,8 @@ racket -l- root-lts/xps/stp5x5
 racket -l- root-lts/xps/stp5x5-orig
 racket -l- root-lts/xps/stp6x6
 racket -l- root-lts/xps/stp7x7
+# Pass `--test deepcubea` (or `deepcubea200` / `deepcubea500`) to any STP runner to auto-download
+# and evaluate on the DeepCubeA test sets (sizes 4x4, 5x5, 6x6, 7x7).
 racket -l- root-lts/xps/rubiks-cube
 racket -l- root-lts/xps/lights-out7x7
 
