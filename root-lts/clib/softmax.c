@@ -26,13 +26,12 @@ int softmax(double *beta_matrix,
             double epsilon_mix,
             double *output) {
     if (output == NULL || (num_indices > 0 && (beta_matrix == NULL || row_indices == NULL))) {
-        fprintf(stderr, "Error: Null pointer argument\n");
+        // fprintf(stderr, "Error: Null pointer argument\n");
         return 1;
     }
 
     if (n_cols <= 0 || num_indices <= 0 || n_rows <= 0) {
-        fprintf(stderr, "Error: Invalid dimensions or number of indices (n_rows=%ld, n_cols=%ld, num_indices=%d)\n",
-                n_rows, n_cols, num_indices);
+        // fprintf(stderr, "Error: Invalid dimensions or number of indices (n_rows=%ld, n_cols=%ld, num_indices=%d)\n", n_rows, n_cols, num_indices);
         return 1;
     }
 
@@ -40,7 +39,7 @@ int softmax(double *beta_matrix,
     for (int row = 0; row < num_indices; ++row) {
         long r = (long)row_indices[row];
         if (r < 0 || r >= n_rows) {
-            fprintf(stderr, "Error: row index %ld out of bounds [0, %ld)\n", r, n_rows);
+            // fprintf(stderr, "Error: row index %ld out of bounds [0, %ld)\n", r, n_rows);
             return 1;
         }
         double *pin = beta_matrix + r * n_cols;
@@ -54,7 +53,7 @@ int softmax(double *beta_matrix,
     for (int col = 0; col < n_cols; ++col) {
         double elt = output[col];
         if (!isfinite(elt)) {
-            fprintf(stderr, "Error: non-finite element at col %d (%f) in softmax\n", col, elt);
+            // fprintf(stderr, "Error: non-finite element at col %d (%f) in softmax\n", col, elt);
             return 2;
         }
         if (elt > max_beta_col) {
@@ -63,7 +62,7 @@ int softmax(double *beta_matrix,
     }
 
     if (!isfinite(max_beta_col)) {
-        fprintf(stderr, "Error: max_beta_col is non-finite (%f) in softmax\n", max_beta_col);
+        // fprintf(stderr, "Error: max_beta_col is non-finite (%f) in softmax\n", max_beta_col);
         return 2;
     }
 
@@ -76,7 +75,7 @@ int softmax(double *beta_matrix,
         output[col] = theta;
     }
     if(!isfinite(Z) || Z <= 0.) {
-        fprintf(stderr, "Error: invalid normalizer Z = %f in softmax\n", Z);
+        // fprintf(stderr, "Error: invalid normalizer Z = %f in softmax\n", Z);
         return 3;
     }
 
@@ -112,7 +111,7 @@ int ctxs_to_rows(int n_mutex_sets,
                  const double *ctxs,
                  double *rows) {
     if (n_mutex_sets < 0 || (n_mutex_sets > 0 && (tables == NULL || ctxs == NULL || rows == NULL))) {
-        fprintf(stderr, "Error: Invalid arguments to ctxs_to_rows (n_mutex_sets=%d)\n", n_mutex_sets);
+        // fprintf(stderr, "Error: Invalid arguments to ctxs_to_rows (n_mutex_sets=%d)\n", n_mutex_sets);
         return -1;
     }
     int n_rows = 0;
@@ -156,15 +155,14 @@ int sum_rows(const double *vec,
              double *output) {
     if (output == NULL || num_indices < 0 ||
         (num_indices > 0 && (vec == NULL || row_indices == NULL || n_rows <= 0))) {
-        fprintf(stderr, "Error: Invalid arguments to sum_rows (n_rows=%ld, num_indices=%d)\n",
-                n_rows, num_indices);
+        // fprintf(stderr, "Error: Invalid arguments to sum_rows (n_rows=%ld, num_indices=%d)\n", n_rows, num_indices);
         return 1;
     }
     double sum = 0.;
     for (int i = 0; i < num_indices; ++i) {
         long r = (long)row_indices[i];
         if (r < 0 || r >= n_rows) {
-            fprintf(stderr, "Error: row index %ld out of bounds [0, %ld) in sum_rows\n", r, n_rows);
+            // fprintf(stderr, "Error: row index %ld out of bounds [0, %ld) in sum_rows\n", r, n_rows);
             return 1;
         }
         sum += vec[r];
@@ -181,14 +179,13 @@ int add_to_rows(double *vec,
                 double delta) {
     if (num_indices < 0 ||
         (num_indices > 0 && (vec == NULL || row_indices == NULL || n_rows <= 0))) {
-        fprintf(stderr, "Error: Invalid arguments to add_to_rows (n_rows=%ld, num_indices=%d)\n",
-                n_rows, num_indices);
+        // fprintf(stderr, "Error: Invalid arguments to add_to_rows (n_rows=%ld, num_indices=%d)\n", n_rows, num_indices);
         return 1;
     }
     for (int i = 0; i < num_indices; ++i) {
         long r = (long)row_indices[i];
         if (r < 0 || r >= n_rows) {
-            fprintf(stderr, "Error: row index %ld out of bounds [0, %ld) in add_to_rows\n", r, n_rows);
+            // fprintf(stderr, "Error: row index %ld out of bounds [0, %ld) in add_to_rows\n", r, n_rows);
             return 1;
         }
         vec[r] += delta;
@@ -211,7 +208,7 @@ int cdb_predict_step(int n_mutex_sets,
                      double *p_acts_out,
                      double *sum_beta_out) {
     if (sum_beta_out == NULL) {
-        fprintf(stderr, "Error: sum_beta_out is NULL in cdb_predict_step\n");
+        // fprintf(stderr, "Error: sum_beta_out is NULL in cdb_predict_step\n");
         return -1;
     }
     int n_sel = ctxs_to_rows(n_mutex_sets, tables, ctxs, rows);
