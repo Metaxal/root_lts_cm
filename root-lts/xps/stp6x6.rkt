@@ -19,7 +19,6 @@ limitations under the License.|#
 (*size* 6)
 (*walk-max* 1500)
 (*n-problems* 100000)
-(*bootstrap-iterations* 3)
 
 (module+ main
   (start))

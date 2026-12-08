@@ -31,10 +31,7 @@ limitations under the License.|#
 
   (*pruning?* #false)
   (*soft-pruning?* #true)
-  (*bootstrap-iterations* 3)
   (*test-after-bootstrap-iteration* 3)
-  (*max-visits* 20000)
-  (*max-visits-test* 300000)
 
   ;; (name lts? pruning? soft-pruning?)
   (define polo19-algo-presets
@@ -77,7 +74,7 @@ limitations under the License.|#
     (*lts?* lts?)
     (*pruning?* pruning?)
     (*soft-pruning?* soft-pruning?)
-    (apply-lts-default-policy-η0!))
+    (apply-lts-defaults!))
 
   (define sz (*board-size*))
   (define gen-domain

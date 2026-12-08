@@ -23,10 +23,6 @@ limitations under the License.|#
 
 (provide (all-defined-out))
 
-(*expansions-power* 0.5)
-(*max-visits* 20000)
-(*max-visits-test* 300000) ; to avoid OOM on bad runs
-(*bootstrap-iterations* 8)
 (*test-after-bootstrap-iteration* 2)
 (*collect-contexts* (id->symbol ctx-all-pairs)) ; see also rubiks-revenge-prime-offsets.rkt
 

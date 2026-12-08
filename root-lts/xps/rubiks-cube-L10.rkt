@@ -17,9 +17,7 @@ limitations under the License.|#
          "rubiks-cube.rkt")
 
 ;; Length generalization: train on scrambles of length 5..10, test on 900..1000.
-;; Uses expansions^0.5 problem weighting (`--expansions-power 0.5`) and 1 bootstrap
-;; iteration (additional bootstrap passes over short 10-move scrambles exhibit mild overfitting).
-(*expansions-power* 0.5)
+;; Note: additional bootstrap passes over short 10-move scrambles exhibit mild overfitting.
 (*bootstrap-iterations* 1)
 (*walk-max* 10)
 

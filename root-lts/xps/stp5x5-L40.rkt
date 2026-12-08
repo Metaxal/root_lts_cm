@@ -17,9 +17,7 @@ limitations under the License.|#
          "stp5x5.rkt")
 
 ;; Length generalization: train on scrambles of length 3..40, test on random solvable 5x5 boards.
-;; Uses expansions^0.5 problem weighting (`--expansions-power 0.5`) and 3 bootstrap iterations
-;; (note: test solve rate peaks at 100% after iteration 2, with mild overfitting by iteration 3).
-(*expansions-power* 0.5)
+;; Note: test solve rate peaks at 100% after iteration 2, with mild overfitting by iteration 3.
 (*walk-max* 40)
 
 (module+ main

@@ -99,7 +99,7 @@ racket -l- root-lts/xps/lights-out7x7
 # Length generalization (short training scrambles -> full test scrambles):
 racket -l- root-lts/xps/stp5x5-L40          # ~1 min on 64 workers
 racket -l- root-lts/xps/rubiks-cube-L10     # ~2 min on 64 workers
-racket -l- root-lts/xps/rubiks-revenge      # 4x4x4 (~17-48h depending on core count; see also rubiks-revenge-prime-offsets)
+racket -l- root-lts/xps/rubiks-revenge      # 4x4x4 (~7-20h depending on core count; see also rubiks-revenge-prime-offsets)
 
 # Partially Observable Lights Out 19x19 (POLO-19, ~1.5h on 64 workers; defaults to √LTS soft pruning):
 racket -l- root-lts/xps/polo19

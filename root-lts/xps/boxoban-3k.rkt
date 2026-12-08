@@ -17,7 +17,6 @@ limitations under the License.|#
          "boxoban.rkt")
 
 (*train* '3k)
-(*bootstrap-iterations* 3)
 (*test-after-bootstrap-iteration* 3)
 (*batch-size* 250)
 
