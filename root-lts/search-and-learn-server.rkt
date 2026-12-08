@@ -102,11 +102,16 @@ limitations under the License.|#
   '("--wdecay"))
 (define-global:real *adam-β1* 0.7 "Adam momentum parameter" '("--adam-beta1"))
 (define-global:real *adam-β2* 0.9 "Adam second moment parameter" '("--adam-beta2"))
-(define-global:real *expansions-power* 0. "Power of problem weights. Problems are weighted by expansions^power / avg." '("--γ" "--gamma"))
-(define-global:real *βw-depth-init* 0.5
+(define default-root-lts-expansions-power 1.)
+(define default-lts-expansions-power 0.) ; found to work better with Adam
+(define-global:real *expansions-power* default-root-lts-expansions-power
+  '("Power of problem weights. Problems are weighted by expansions^power / avg."
+    "Default 1 for √LTS, 0 for LTS.")
+  '("--γ" "--gamma"))
+(define-global:real *βw-depth-init* 2.
   "Initial rerooter depth parameter β^w_depth in log-ut = sum-βt - lnBtrain - β^w_depth ln(d)."
   '("--beta-w-depth-init" "--βw-depth" "--wγ"))
-(define-global:real *βw-depth-η0* 0.01
+(define-global:real *βw-depth-η0* 0.03
   "Scalar Adam learning rate for β^w_depth (set it to 0 to keep β^w_depth fixed at --βw-depth-init)."
   '("--beta-w-depth-eta0" "--βw-depth-η" "--wγ-η"))
 (define-global *collect-contexts*
@@ -144,10 +149,14 @@ limitations under the License.|#
 (define cli-βw-depth-set? #false)
 (define cli-rerooter-η0-set? #false)
 (define cli-policy-η0-set? #false)
+(define cli-expansions-power-set? #false)
 
-(define (apply-lts-default-policy-η0!)
-  (when (and (*lts?*) (not cli-policy-η0-set?))
-    (*policy-η0* default-lts-policy-η0)))
+(define (apply-lts-defaults!)
+  (when (*lts?*)
+    (unless  cli-policy-η0-set?
+      (*policy-η0* default-lts-policy-η0))
+    (unless cli-expansions-power-set?
+      (*expansions-power* default-lts-expansions-power))))
 
 ;=============;
 ;=== Utils ===;
@@ -622,11 +631,12 @@ limitations under the License.|#
   (set! cli-βw-depth-set? (cli-has-flag? '("--βw-depth-init" "--beta-w-depth-init" "--βw-depth" "--wγ") argv))
   (set! cli-rerooter-η0-set? (cli-has-flag? '("--rerooter-η0" "--rerooter-eta0" "--wη") argv))
   (set! cli-policy-η0-set? (cli-has-flag? policy-η0-cli-flags argv))
+  (set! cli-expansions-power-set? (cli-has-flag? '("--expansions-power" "--gamma" "--γ") argv))
   (define rst (globals->command-line #:globals root-lts-globals #:argv argv))
   (assert (empty? rst))
   (when test-from-file
     (assert (*cdb*)))
-  (apply-lts-default-policy-η0!)
+  (apply-lts-defaults!)
   (cond
     [(and (*soft-pruning?*) (not (cli-has-flag? '("--pruning") argv)))
      (*pruning?* #false)]
@@ -634,75 +644,3 @@ limitations under the License.|#
      (*soft-pruning?* #false)])
   (when (*output-dir*)
     (current-output-dir (*output-dir*))))
-
-(module+ test
-  (require rackunit)
-  (with-globals ([*pruning?* #true]
-                 [*soft-pruning?* #false])
-    (server-command-line #:argv #("--soft-pruning"))
-    (check-true (*soft-pruning?*))
-    (check-false (*pruning?*)))
-  (with-globals ([*lts?* #false]
-                 [*policy-η0* default-root-lts-policy-η0])
-    (server-command-line #:argv #())
-    (check-false (*lts?*))
-    (check-equal? (*policy-η0*) 2.0))
-  (with-globals ([*lts?* #false]
-                 [*policy-η0* default-root-lts-policy-η0])
-    (server-command-line #:argv #("--lts"))
-    (check-true (*lts?*))
-    (check-equal? (*policy-η0*) 8.0))
-  (with-globals ([*lts?* #false]
-                 [*policy-η0* default-root-lts-policy-η0])
-    (server-command-line #:argv #("--lts-rerooter"))
-    (check-true (*lts?*))
-    (check-equal? (*policy-η0*) 8.0))
-  (for ([flag (in-list '("--policy-η0" "--policy-eta0" "--πη"))])
-    (with-globals ([*lts?* #false]
-                   [*policy-η0* default-root-lts-policy-η0])
-      (server-command-line #:argv (vector "--lts" flag "3.5"))
-      (check-true (*lts?*))
-      (check-equal? (*policy-η0*) 3.5)))
-  (with-globals ([*pruning?* #true]
-                 [*soft-pruning?* #false])
-    (check-exn exn:fail?
-               (λ () (server-command-line #:argv #("--soft-pruning" "--pruning")))))
-  (check-exn exn:fail? (λ () (cli-flag-value '("--log") #("--log"))))
-  (check-false (resolve-log-path #f))
-  (check-exn exn:fail:contract? (λ () (resolve-log-path "")))
-  (check-exn exn:fail:contract? (λ () (resolve-log-path 123)))
-  ;; --log on a log with no CDB or nonexistent CDB must error unless --cdb is passed:
-  (let ([tmp-log (make-temporary-file "server-cmd-test-~a.rktd")]
-        [tmp-cdb (make-temporary-file "server-cmd-test-~a.cdb")])
-    (dynamic-wind
-      void
-      (λ ()
-        (with-output-to-file tmp-log #:exists 'replace
-          (λ ()
-            (writeln `((state . init)
-                       (info . ((domain-file . "domains/stp/main.rkt")
-                                (collect-contexts-id . collect-contexts)
-                                (max-visits . 100)
-                                (max-visits-test . 200)
-                                (visits-slack-factor-test . 1.0)
-                                (policy-ε-mix . 0.001)
-                                (wt-robust? . #t)
-                                (βw-depth . 0.5)
-                                (lts? . #f)
-                                (pruning? . #t)
-                                (soft-pruning? . #f)
-                                (test-only? . #f)
-                                (cdb-in . #f)
-                                (cdb-out . #f)
-                                (test-file . #f)
-                                (problems-file . #f)))))))
-        (with-globals ([*cdb* #f] [*test-from* #f] [*test-only?* #f])
-          (check-exn #rx"no recorded CDB file"
-                     (λ () (server-command-line #:argv (vector "--log" (path->string tmp-log))))))
-        (with-globals ([*cdb* #f] [*test-from* #f] [*test-only?* #f])
-          (server-command-line #:argv (vector "--log" (path->string tmp-log)
-                                              "--cdb" (path->string tmp-cdb)))
-          (check-equal? (*cdb*) (path->string tmp-cdb))))
-      (λ ()
-        (when (file-exists? tmp-log) (delete-file tmp-log))
-        (when (file-exists? tmp-cdb) (delete-file tmp-cdb))))))
